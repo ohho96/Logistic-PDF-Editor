@@ -1,4 +1,8 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export default defineConfig({
   testDir: "./e2e",
@@ -19,14 +23,19 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "pnpm --filter @logistic-pdf/api dev",
+      command:
+        "pnpm --filter @logistic-pdf/shared-types build && pnpm --filter @logistic-pdf/api dev",
+      cwd: repoRoot,
       port: 3001,
       reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
     },
     {
       command: "pnpm --filter @logistic-pdf/web dev",
+      cwd: repoRoot,
       port: 5173,
       reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
     },
   ],
 });
