@@ -11,17 +11,42 @@ const s3 = new S3Client({ region: process.env.AWS_REGION ?? "us-east-1" });
 const bucket = process.env.S3_BUCKET ?? "logistic-pdf-editor-dev";
 
 const pendingSnapshots = new Map<string, NodeJS.Timeout>();
-const roomUpdates = new Map<string, Uint8Array[]>();
+/** Updates received since the last successful persist. */
+const pendingUpdates = new Map<string, Uint8Array[]>();
+/** Cumulative merged Yjs update state kept in memory for active rooms. */
+const cachedState = new Map<string, Uint8Array>();
 
 const debounceMs = Number(process.env.SNAPSHOT_DEBOUNCE_MS ?? "5000");
 
+function mergeState(
+  current: Uint8Array | undefined,
+  update: Uint8Array,
+): Uint8Array {
+  if (!current || current.length === 0) {
+    return update;
+  }
+  return Y.mergeUpdates([current, update]);
+}
+
+/**
+ * Queue a document update for debounced snapshot persistence.
+ * Maintains cumulative in-memory state so reconnecting clients receive
+ * the full document, not only the latest debounce window.
+ */
 export function queueSnapshotUpdate(
   documentId: string,
   update: Uint8Array,
 ): void {
-  const existing = roomUpdates.get(documentId) ?? [];
+  if (update.length === 0) {
+    return;
+  }
+
+  const nextState = mergeState(cachedState.get(documentId), update);
+  cachedState.set(documentId, nextState);
+
+  const existing = pendingUpdates.get(documentId) ?? [];
   existing.push(update);
-  roomUpdates.set(documentId, existing);
+  pendingUpdates.set(documentId, existing);
 
   const pending = pendingSnapshots.get(documentId);
   if (pending) {
@@ -37,16 +62,59 @@ export function queueSnapshotUpdate(
   pendingSnapshots.set(documentId, timeout);
 }
 
-async function persistSnapshot(documentId: string): Promise<void> {
-  const updates = roomUpdates.get(documentId) ?? [];
-  roomUpdates.delete(documentId);
-  pendingSnapshots.delete(documentId);
-
-  if (updates.length === 0) {
-    return;
+/**
+ * Returns the best-known cumulative sync state for a document:
+ * in-memory cache if present, otherwise the latest S3 snapshot.
+ */
+export async function getSyncState(
+  documentId: string,
+): Promise<Uint8Array | null> {
+  const cached = cachedState.get(documentId);
+  if (cached && cached.length > 0) {
+    return cached;
   }
 
-  const merged = Y.mergeUpdates(updates);
+  const fromS3 = await loadLatestSnapshotFromS3(documentId);
+  if (fromS3 && fromS3.length > 0) {
+    cachedState.set(documentId, fromS3);
+    return fromS3;
+  }
+
+  return null;
+}
+
+export async function flushSnapshot(documentId: string): Promise<void> {
+  const pending = pendingSnapshots.get(documentId);
+  if (pending) {
+    clearTimeout(pending);
+    pendingSnapshots.delete(documentId);
+  }
+
+  await persistSnapshot(documentId);
+}
+
+async function persistSnapshot(documentId: string): Promise<void> {
+  const updates = pendingUpdates.get(documentId) ?? [];
+  pendingUpdates.delete(documentId);
+  pendingSnapshots.delete(documentId);
+
+  const state = cachedState.get(documentId);
+  if (!state || state.length === 0) {
+    if (updates.length === 0) {
+      return;
+    }
+  }
+
+  // Prefer cumulative cached state; fall back to merging pending + prior snapshot.
+  let toPersist = state;
+  if (!toPersist || toPersist.length === 0) {
+    const prior = await loadLatestSnapshotFromS3(documentId);
+    toPersist = prior
+      ? Y.mergeUpdates([prior, ...updates])
+      : Y.mergeUpdates(updates);
+    cachedState.set(documentId, toPersist);
+  }
+
   const timestamp = new Date().toISOString();
   const key = `snapshots/${documentId}/${timestamp}.bin`;
 
@@ -54,7 +122,7 @@ async function persistSnapshot(documentId: string): Promise<void> {
     new PutObjectCommand({
       Bucket: bucket,
       Key: key,
-      Body: Buffer.from(merged),
+      Body: Buffer.from(toPersist),
       ContentType: "application/octet-stream",
       Metadata: {
         documentId,
@@ -68,6 +136,12 @@ async function persistSnapshot(documentId: string): Promise<void> {
 }
 
 export async function loadLatestSnapshot(
+  documentId: string,
+): Promise<Uint8Array | null> {
+  return getSyncState(documentId);
+}
+
+async function loadLatestSnapshotFromS3(
   documentId: string,
 ): Promise<Uint8Array | null> {
   const prefix = `snapshots/${documentId}/`;
@@ -133,6 +207,16 @@ export async function restoreSnapshot(
   }
 
   const bytes = await body.transformToByteArray();
+  const restored = new Uint8Array(bytes);
+  cachedState.set(documentId, restored);
+  pendingUpdates.delete(documentId);
+
+  const pending = pendingSnapshots.get(documentId);
+  if (pending) {
+    clearTimeout(pending);
+    pendingSnapshots.delete(documentId);
+  }
+
   const timestamp = new Date().toISOString();
   const key = `snapshots/${documentId}/${timestamp}.bin`;
 
@@ -140,7 +224,7 @@ export async function restoreSnapshot(
     new PutObjectCommand({
       Bucket: bucket,
       Key: key,
-      Body: Buffer.from(bytes),
+      Body: Buffer.from(restored),
       ContentType: "application/octet-stream",
       Metadata: {
         documentId,
@@ -152,4 +236,14 @@ export async function restoreSnapshot(
 
   await updateLastSnapshotAt(documentId, timestamp);
   logger.info({ documentId, snapshotKey, key }, "snapshot.restored");
+}
+
+/** Test helper: clear in-memory snapshot state. */
+export function __resetSnapshotStateForTests(): void {
+  for (const timeout of pendingSnapshots.values()) {
+    clearTimeout(timeout);
+  }
+  pendingSnapshots.clear();
+  pendingUpdates.clear();
+  cachedState.clear();
 }

@@ -1,7 +1,16 @@
 import type { WebSocket } from "ws";
-import type { UserRole } from "@logistic-pdf/shared-types";
+import {
+  WS_MESSAGE_TYPE,
+  decodeWsMessage,
+  encodeWsMessage,
+  type UserRole,
+} from "@logistic-pdf/shared-types";
 import { publishToRoom, subscribeToRoom } from "./redis.js";
-import { queueSnapshotUpdate, loadLatestSnapshot } from "./snapshot.js";
+import {
+  flushSnapshot,
+  getSyncState,
+  queueSnapshotUpdate,
+} from "./snapshot.js";
 import { logConnectionEvent, logger } from "./logger.js";
 
 export interface RoomConnection {
@@ -37,9 +46,13 @@ export async function joinRoom(connection: RoomConnection): Promise<void> {
 
   room.connections.set(connectionId, connection);
 
-  const snapshot = await loadLatestSnapshot(documentId);
-  if (snapshot && snapshot.length > 0) {
-    sendBinary(connection.ws, snapshot);
+  // Send cumulative sync state (S3 snapshot merged with in-memory updates).
+  const syncState = await getSyncState(documentId);
+  if (syncState && syncState.length > 0) {
+    sendBinary(
+      connection.ws,
+      encodeWsMessage(WS_MESSAGE_TYPE.SYNC_UPDATE, syncState),
+    );
   }
 
   logConnectionEvent({
@@ -69,6 +82,9 @@ export function leaveRoom(connectionId: string, documentId: string): void {
   if (room.connections.size === 0) {
     room.unsubscribe?.();
     rooms.delete(documentId);
+    void flushSnapshot(documentId).catch((err) => {
+      logger.error({ err, documentId }, "snapshot.flush.on.empty_room.error");
+    });
   }
 }
 
@@ -78,7 +94,22 @@ export function handleRoomMessage(
   isBinary: boolean,
 ): void {
   if (!isBinary) {
-    handleAwarenessMessage(connection, data);
+    // Legacy text awareness path — relay only, never snapshot.
+    relayAwareness(connection, data);
+    return;
+  }
+
+  const decoded = decodeWsMessage(new Uint8Array(data));
+  if (!decoded) {
+    logger.warn(
+      { connectionId: connection.connectionId, documentId: connection.documentId },
+      "websocket.message.invalid_envelope",
+    );
+    return;
+  }
+
+  if (decoded.type === WS_MESSAGE_TYPE.AWARENESS) {
+    relayAwareness(connection, data);
     return;
   }
 
@@ -90,8 +121,8 @@ export function handleRoomMessage(
     return;
   }
 
-  const update = new Uint8Array(data);
-  queueSnapshotUpdate(connection.documentId, update);
+  // Persist only the Yjs update payload — never awareness frames.
+  queueSnapshotUpdate(connection.documentId, decoded.payload);
   broadcastToLocalRoom(
     connection.documentId,
     data,
@@ -107,10 +138,7 @@ export function handleRoomMessage(
   });
 }
 
-function handleAwarenessMessage(
-  connection: RoomConnection,
-  data: Buffer,
-): void {
+function relayAwareness(connection: RoomConnection, data: Buffer): void {
   void publishToRoom(
     connection.documentId,
     data,
@@ -128,7 +156,7 @@ function handleAwarenessMessage(
 
 function broadcastToLocalRoom(
   documentId: string,
-  data: Buffer,
+  data: Buffer | Uint8Array,
   excludeConnectionId?: string,
 ): void {
   const room = rooms.get(documentId);

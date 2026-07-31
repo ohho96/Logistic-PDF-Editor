@@ -1,5 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { logger } from "./logger.js";
+
+/** Stable per-process ID so Redis fan-out can skip locally-originated messages. */
+export const INSTANCE_ID = process.env.INSTANCE_ID ?? randomUUID();
 
 let publisher: Redis | null = null;
 let subscriber: Redis | null = null;
@@ -36,6 +40,7 @@ export async function publishToRoom(
   const payload = JSON.stringify({
     data: message.toString("base64"),
     excludeConnectionId,
+    instanceId: INSTANCE_ID,
   });
   await getRedisPublisher().publish(roomChannel(documentId), payload);
 }
@@ -56,7 +61,14 @@ export function subscribeToRoom(
       const parsed = JSON.parse(message) as {
         data: string;
         excludeConnectionId?: string;
+        instanceId?: string;
       };
+
+      // Already broadcast locally by the originating process.
+      if (parsed.instanceId === INSTANCE_ID) {
+        return;
+      }
+
       handler(Buffer.from(parsed.data, "base64"), parsed.excludeConnectionId);
     } catch (err) {
       logger.error({ err, documentId }, "redis.message.parse.error");

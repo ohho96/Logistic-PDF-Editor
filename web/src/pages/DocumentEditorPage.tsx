@@ -2,13 +2,12 @@ import { useEffect, useState, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { Annotation, UserRole } from "@logistic-pdf/shared-types";
-import { STAMP_LABELS } from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
 import { YjsSyncProvider } from "../lib/yjs-provider";
 import { loadPdfDocument, extractFormFields, type PdfFormField } from "../lib/pdf-loader";
 import { useYMap } from "../hooks/useYMap";
-import { useAnnotationTools, type Tool } from "../hooks/useAnnotationTools";
+import { useAnnotationTools } from "../hooks/useAnnotationTools";
 import { Toolbar } from "../components/Toolbar";
 import { PdfViewer } from "../components/PdfViewer";
 
@@ -45,8 +44,6 @@ function SyncedEditor({
 }) {
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(1.5);
-  const [activeTool, setActiveTool] = useState<Tool>("select");
-  const [selectedStamp, setSelectedStamp] = useState<string>(STAMP_LABELS[0]);
 
   const annotationEntries = useYMap(provider.handles.annotations);
   const formValueEntries = useYMap(provider.handles.formFields);
@@ -56,6 +53,7 @@ function SyncedEditor({
     [annotationEntries],
   );
 
+  // Single source of truth for tool/stamp state lives in useAnnotationTools.
   const tools = useAnnotationTools({
     provider,
     userId,
@@ -66,11 +64,11 @@ function SyncedEditor({
   return (
     <>
       <Toolbar
-        activeTool={activeTool}
-        onToolChange={setActiveTool}
-        selectedStamp={selectedStamp}
-        onStampChange={setSelectedStamp}
-        stampLabels={STAMP_LABELS}
+        activeTool={tools.activeTool}
+        onToolChange={tools.setActiveTool}
+        selectedStamp={tools.selectedStamp}
+        onStampChange={tools.setSelectedStamp}
+        stampLabels={tools.stampLabels}
         role={role}
         syncStatus={syncStatus}
         onZoomIn={() => setScale((s) => Math.min(3, s + 0.25))}
@@ -92,8 +90,8 @@ function SyncedEditor({
             userId={userId}
             currentPage={currentPage}
             scale={scale}
-            activeTool={activeTool}
-            selectedStamp={selectedStamp}
+            activeTool={tools.activeTool}
+            selectedStamp={tools.selectedStamp}
             onHighlight={tools.handleHighlight}
             onStamp={tools.handleStamp}
             onSignature={(rect) => tools.handleSignature(rect, createPlaceholderSignature())}
