@@ -1,0 +1,9 @@
+node_modules
+dist
+cdk.out
+coverage
+*.config.js
+*.config.cjs
+*.config.ts
+playwright-report
+test-results
