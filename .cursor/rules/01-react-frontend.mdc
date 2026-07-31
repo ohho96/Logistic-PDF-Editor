@@ -1,0 +1,14 @@
+---
+description: Rules for the React web frontend, styling, and Yjs integration.
+globs: ["web/**/*.tsx", "web/**/*.ts", "web/**/*.jsx", "web/**/*.js"]
+---
+
+# React Conventions
+- Use functional components and hooks exclusively. NEVER use class components.
+- Prefer named exports over default exports for components.
+- Use strict TypeScript conventions for all props and state interfaces.
+
+# State & Sync
+- All collaborative state must flow through the Yjs document (`Y.Doc`).
+- Do not use `useEffect` for data fetching if a more robust solution (like React Query or Next.js server components) is available.
+- Treat the Yjs document as the single source of truth for the PDF state.

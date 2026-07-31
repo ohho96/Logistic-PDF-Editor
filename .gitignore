@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.log
+.DS_Store
+coverage/
+.turbo/
+*.tsbuildinfo
+infra/cdk.out/
+.aws-sam/
+ios/.build/
+ios/DerivedData/
+*.xcuserstate
+playwright-report/
+test-results/
