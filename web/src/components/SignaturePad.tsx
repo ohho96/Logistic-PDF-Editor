@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 interface SignaturePadProps {
   label: string;
   mode: "signature" | "initials";
+  /** Optional plain-language explanation shown above the pad. */
+  instruction?: string;
   onCancel: () => void;
   onSave: (imageDataUrl: string) => void;
   seedImageDataUrl?: string;
@@ -11,6 +13,7 @@ interface SignaturePadProps {
 export function SignaturePad({
   label,
   mode,
+  instruction,
   onCancel,
   onSave,
   seedImageDataUrl,
@@ -125,7 +128,11 @@ export function SignaturePad({
             {mode === "initials" ? "Initials" : "Signature"}
           </p>
           <h2 className="font-display text-2xl text-slate-900">{label}</h2>
-          <p className="text-sm text-slate-500">Draw with your finger or stylus.</p>
+          {instruction ? (
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">{instruction}</p>
+          ) : (
+            <p className="text-sm text-slate-500">Draw with your finger or stylus.</p>
+          )}
         </div>
 
         <canvas

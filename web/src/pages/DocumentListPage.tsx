@@ -123,6 +123,12 @@ export function DocumentListPage() {
         </div>
         <div className="flex items-center gap-2">
           <Link
+            to="/signing-scripts"
+            className="rounded border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            Scripts
+          </Link>
+          <Link
             to="/drivers"
             className="rounded border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
           >

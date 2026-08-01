@@ -2,7 +2,12 @@ import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CellComponent, ColumnDefinition } from "tabulator-tables";
-import type { PdfRect, SigningFieldKind, SigningRequest } from "@logistic-pdf/shared-types";
+import type {
+  PdfRect,
+  SigningFieldKind,
+  SigningRequest,
+  SigningScript,
+} from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
 import { createSigningApi } from "../lib/signing-api";
@@ -17,6 +22,8 @@ interface DraftField {
   page: number;
   rect: PdfRect;
   label: string;
+  instruction: string;
+  scriptStepId?: string;
 }
 
 export function SigningSetupPage() {
@@ -31,6 +38,8 @@ export function SigningSetupPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [scale] = useState(1.25);
   const [activeKind, setActiveKind] = useState<SigningFieldKind>("signature");
+  const [selectedScriptId, setSelectedScriptId] = useState("");
+  const [activeScriptStepId, setActiveScriptStepId] = useState<string | null>(null);
   const [fields, setFields] = useState<DraftField[]>([]);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [createdLink, setCreatedLink] = useState<string | null>(null);
@@ -46,6 +55,12 @@ export function SigningSetupPage() {
     queryKey: ["signing-requests", id, token],
     queryFn: () => signingApi.listSigningRequests(id!),
     enabled: Boolean(id) && isAuthenticated,
+  });
+
+  const { data: scriptsData } = useQuery({
+    queryKey: ["signing-scripts", token],
+    queryFn: () => signingApi.listSigningScripts(),
+    enabled: isAuthenticated,
   });
 
   const { data: media } = useQuery({
@@ -74,15 +89,34 @@ export function SigningSetupPage() {
     enabled: Boolean(media?.downloadUrl),
   });
 
+  const selectedScript: SigningScript | null = useMemo(() => {
+    if (!selectedScriptId) {
+      return null;
+    }
+    return scriptsData?.items.find((script) => script.scriptId === selectedScriptId) ?? null;
+  }, [scriptsData?.items, selectedScriptId]);
+
+  const markSteps = useMemo(
+    () =>
+      (selectedScript?.steps ?? [])
+        .filter((step) => step.action === "signature" || step.action === "initials")
+        .sort((a, b) => a.order - b.order),
+    [selectedScript],
+  );
+
   const createMutation = useMutation({
     mutationFn: () =>
       signingApi.createSigningRequest(id!, {
         title: `${document?.title ?? "Document"} — driver signing`,
-        fields: fields.map((field) => ({
+        scriptId: selectedScriptId || undefined,
+        fields: fields.map((field, index) => ({
           kind: field.kind,
           page: field.page,
           rect: field.rect,
           label: field.label,
+          instruction: field.instruction,
+          order: index + 1,
+          scriptStepId: field.scriptStepId,
           required: true,
         })),
       }),
@@ -121,6 +155,12 @@ export function SigningSetupPage() {
         },
       },
       {
+        title: "Script",
+        field: "scriptName",
+        width: 120,
+        formatter: (cell: CellComponent) => String(cell.getValue() ?? "—"),
+      },
+      {
         title: "Fields",
         field: "fields",
         width: 80,
@@ -143,8 +183,8 @@ export function SigningSetupPage() {
         field: "publicToken",
         headerSort: false,
         formatter: (cell: CellComponent) => {
-          const token = String(cell.getValue() ?? "");
-          const href = `/sign/${token}`;
+          const tokenValue = String(cell.getValue() ?? "");
+          const href = `/sign/${tokenValue}`;
           return `<a class="text-amber-700 underline" href="${href}" target="_blank" rel="noreferrer">Open</a>`;
         },
       },
@@ -197,16 +237,60 @@ export function SigningSetupPage() {
       height: Math.max(36, Math.abs(coords.y - dragStart.y)),
     };
 
-    setFields((prev) => [
-      ...prev,
-      {
-        localId: crypto.randomUUID(),
-        kind: activeKind,
-        page,
-        rect,
-        label: activeKind === "initials" ? "Driver initials" : "Driver signature",
-      },
-    ]);
+    const activeStep =
+      markSteps.find((step) => step.stepId === activeScriptStepId) ??
+      markSteps.find(
+        (step) =>
+          step.action === activeKind &&
+          !fields.some((field) => field.scriptStepId === step.stepId),
+      );
+
+    const kind = (activeStep?.action as SigningFieldKind | undefined) ?? activeKind;
+
+    setFields((prev) => {
+      const nextFields: DraftField[] = [
+        ...prev,
+        {
+          localId: crypto.randomUUID(),
+          kind,
+          page,
+          rect,
+          label:
+            activeStep?.fieldLabel ||
+            (kind === "initials" ? "Driver initials" : "Driver signature"),
+          instruction: activeStep?.body || "",
+          scriptStepId: activeStep?.stepId,
+        },
+      ];
+
+      if (activeStep) {
+        const remaining = markSteps.find(
+          (step) =>
+            step.stepId !== activeStep.stepId &&
+            !nextFields.some((field) => field.scriptStepId === step.stepId),
+        );
+        setActiveScriptStepId(remaining?.stepId ?? null);
+        if (remaining?.action === "signature" || remaining?.action === "initials") {
+          setActiveKind(remaining.action);
+        }
+      }
+
+      return nextFields;
+    });
+  };
+
+  const onSelectScript = (scriptId: string) => {
+    setSelectedScriptId(scriptId);
+    setFields([]);
+    setCreatedLink(null);
+    const script = scriptsData?.items.find((item) => item.scriptId === scriptId);
+    const firstMark = script?.steps.find(
+      (step) => step.action === "signature" || step.action === "initials",
+    );
+    setActiveScriptStepId(firstMark?.stepId ?? null);
+    if (firstMark?.action === "signature" || firstMark?.action === "initials") {
+      setActiveKind(firstMark.action);
+    }
   };
 
   return (
@@ -217,42 +301,114 @@ export function SigningSetupPage() {
             ← Editor
           </Link>
           <h1 className="text-lg font-semibold">{document?.title ?? "Signing setup"}</h1>
-          <span className="text-sm text-slate-500">Mark where the driver signs / initials</span>
+          <span className="text-sm text-slate-500">
+            Attach a script, place marks, send the driver link
+          </span>
+          <Link
+            to="/signing-scripts"
+            className="ml-auto text-sm font-medium text-amber-700 hover:underline"
+          >
+            Manage scripts
+          </Link>
         </div>
       </div>
 
-      <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[280px_1fr]">
+      <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[300px_1fr]">
         <aside className="space-y-4">
           <div className="rounded-2xl bg-white p-4 shadow-sm">
-            <p className="mb-3 text-sm font-medium text-slate-700">Place field</p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveKind("signature")}
-                className={`flex-1 rounded-xl px-3 py-2 text-sm font-medium ${
-                  activeKind === "signature"
-                    ? "bg-amber-600 text-white"
-                    : "bg-slate-100 text-slate-700"
-                }`}
-              >
-                Signature
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveKind("initials")}
-                className={`flex-1 rounded-xl px-3 py-2 text-sm font-medium ${
-                  activeKind === "initials"
-                    ? "bg-amber-600 text-white"
-                    : "bg-slate-100 text-slate-700"
-                }`}
-              >
-                Initials
-              </button>
-            </div>
-            <p className="mt-3 text-xs text-slate-500">
-              Drag on the document to mark a box. Drivers open the link on their phone — no login.
-            </p>
+            <p className="mb-2 text-sm font-medium text-slate-700">Signing script</p>
+            <select
+              value={selectedScriptId}
+              onChange={(event) => onSelectScript(event.target.value)}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            >
+              <option value="">No script (basic field labels)</option>
+              {(scriptsData?.items ?? []).map((script) => (
+                <option key={script.scriptId} value={script.scriptId}>
+                  {script.name} ({script.steps.length} steps)
+                </option>
+              ))}
+            </select>
+            {selectedScript ? (
+              <ol className="mt-3 space-y-2">
+                {selectedScript.steps
+                  .slice()
+                  .sort((a, b) => a.order - b.order)
+                  .map((step) => {
+                    const placed = fields.some((field) => field.scriptStepId === step.stepId);
+                    const isActive = activeScriptStepId === step.stepId;
+                    return (
+                      <li key={step.stepId}>
+                        <button
+                          type="button"
+                          disabled={step.action === "read"}
+                          onClick={() => {
+                            if (step.action === "read") {
+                              return;
+                            }
+                            setActiveScriptStepId(step.stepId);
+                            setActiveKind(step.action);
+                          }}
+                          className={`w-full rounded-xl px-3 py-2 text-left text-xs ${
+                            isActive
+                              ? "bg-amber-100 text-amber-950"
+                              : "bg-slate-50 text-slate-700"
+                          } ${step.action === "read" ? "opacity-80" : ""}`}
+                        >
+                          <span className="font-semibold">
+                            {step.order}. {step.title}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-slate-500">
+                            {step.action === "read"
+                              ? "Read only — no mark"
+                              : placed
+                                ? "Mark placed"
+                                : `Place ${step.action} on PDF`}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+              </ol>
+            ) : (
+              <p className="mt-3 text-xs text-slate-500">
+                Optional. Create scripts under Signing scripts to walk drivers through each mark.
+              </p>
+            )}
           </div>
+
+          {!selectedScript && (
+            <div className="rounded-2xl bg-white p-4 shadow-sm">
+              <p className="mb-3 text-sm font-medium text-slate-700">Place field</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveKind("signature")}
+                  className={`flex-1 rounded-xl px-3 py-2 text-sm font-medium ${
+                    activeKind === "signature"
+                      ? "bg-amber-600 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  Signature
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveKind("initials")}
+                  className={`flex-1 rounded-xl px-3 py-2 text-sm font-medium ${
+                    activeKind === "initials"
+                      ? "bg-amber-600 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  Initials
+                </button>
+              </div>
+              <p className="mt-3 text-xs text-slate-500">
+                Drag on the document to mark a box. Drivers open the link on their phone — no login.
+              </p>
+            </div>
+          )}
 
           <div className="rounded-2xl bg-white p-4 shadow-sm">
             <p className="mb-2 text-sm font-medium text-slate-700">
@@ -262,20 +418,52 @@ export function SigningSetupPage() {
               {fields.map((field) => (
                 <div
                   key={field.localId}
-                  className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"
+                  className="rounded-lg bg-slate-50 px-3 py-2 text-sm"
                 >
-                  <span>
-                    p{field.page} · {field.kind}
-                  </span>
-                  <button
-                    type="button"
-                    className="text-xs text-red-600"
-                    onClick={() =>
-                      setFields((prev) => prev.filter((item) => item.localId !== field.localId))
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      p{field.page} · {field.kind}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-xs text-red-600"
+                      onClick={() =>
+                        setFields((prev) =>
+                          prev.filter((item) => item.localId !== field.localId),
+                        )
+                      }
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <input
+                    value={field.label}
+                    onChange={(event) =>
+                      setFields((prev) =>
+                        prev.map((item) =>
+                          item.localId === field.localId
+                            ? { ...item, label: event.target.value }
+                            : item,
+                        ),
+                      )
                     }
-                  >
-                    Remove
-                  </button>
+                    className="mt-2 w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                  />
+                  <textarea
+                    value={field.instruction}
+                    onChange={(event) =>
+                      setFields((prev) =>
+                        prev.map((item) =>
+                          item.localId === field.localId
+                            ? { ...item, instruction: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                    rows={2}
+                    placeholder="Explain what this mark means for the driver"
+                    className="mt-2 w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                  />
                 </div>
               ))}
               {fields.length === 0 && (
@@ -336,6 +524,11 @@ export function SigningSetupPage() {
           <div className="mb-3 flex items-center justify-between">
             <p className="text-sm text-slate-600">
               Page {page} / {totalPages}
+              {selectedScript && activeScriptStepId && (
+                <span className="ml-2 text-amber-700">
+                  · placing next script mark
+                </span>
+              )}
             </p>
             <div className="flex gap-2">
               <button

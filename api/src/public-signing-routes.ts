@@ -12,6 +12,7 @@ import {
   getSigningRequestByToken,
   lookupDriverForSigning,
   markSigningInProgress,
+  withGuideSteps,
 } from "./signing-store.js";
 
 export const publicSigningRouter: Router = Router();
@@ -48,21 +49,43 @@ publicSigningRouter.get("/signing/:token", async (req, res: Response) => {
   }
 
   const documentDownloadUrl = await getActiveDocumentDownloadUrl(current.documentId);
+  const guided = withGuideSteps(current);
 
   const session: PublicSigningSession = {
-    requestId: current.requestId,
-    title: current.title,
-    status: current.status === "pending" ? "in_progress" : current.status,
-    expiresAt: current.expiresAt,
-    documentId: current.documentId,
+    requestId: guided.requestId,
+    title: guided.title,
+    status: guided.status === "pending" ? "in_progress" : guided.status,
+    expiresAt: guided.expiresAt,
+    documentId: guided.documentId,
     documentDownloadUrl,
-    fields: current.fields.map((field) => ({
+    scriptName: guided.scriptName,
+    steps: guided.steps
+      .slice()
+      .sort((a, b) => a.order - b.order)
+      .map((step) => {
+        const field = step.fieldId
+          ? guided.fields.find((item) => item.fieldId === step.fieldId)
+          : undefined;
+        return {
+          stepId: step.stepId,
+          order: step.order,
+          title: step.title,
+          body: step.body,
+          action: step.action,
+          fieldId: step.fieldId,
+          completed: step.action === "read" ? false : Boolean(field?.capture),
+        };
+      }),
+    fields: guided.fields.map((field) => ({
       fieldId: field.fieldId,
       kind: field.kind,
       page: field.page,
       rect: field.rect,
       label: field.label,
       required: field.required,
+      instruction: field.instruction,
+      order: field.order,
+      scriptStepId: field.scriptStepId,
       completed: Boolean(field.capture),
     })),
   };

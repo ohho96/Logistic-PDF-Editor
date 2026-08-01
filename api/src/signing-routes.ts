@@ -2,16 +2,23 @@ import { Router, type Request, type Response } from "express";
 import type {
   CreateDriverRequest,
   CreateSigningRequestBody,
+  CreateSigningScriptBody,
+  UpdateSigningScriptBody,
 } from "@logistic-pdf/shared-types";
 import { authMiddleware, type AuthenticatedRequest } from "./auth-middleware.js";
 import { getDocument, listVersions } from "./store.js";
 import { getDownloadUrl } from "./s3.js";
 import {
   createSigningRequest,
+  createSigningScript,
+  deleteSigningScript,
   getDriver,
+  getSigningScript,
   listDrivers,
   listSignatureAssets,
   listSigningRequests,
+  listSigningScripts,
+  updateSigningScript,
   upsertDriver,
 } from "./signing-store.js";
 
@@ -26,6 +33,95 @@ function getAuth(req: Request): AuthenticatedRequest {
 function getParam(value: string | string[]): string {
   return Array.isArray(value) ? value[0] ?? "" : value;
 }
+
+signingRouter.get("/signing-scripts", async (_req, res: Response) => {
+  const items = await listSigningScripts();
+  res.json({ items });
+});
+
+signingRouter.post("/signing-scripts", async (req, res: Response) => {
+  const { userId, role } = getAuth(req);
+  if (role !== "dispatcher") {
+    res.status(403).json({
+      error: "Only dispatchers can create signing scripts",
+      code: "FORBIDDEN",
+    });
+    return;
+  }
+
+  const body = req.body as CreateSigningScriptBody;
+  if (!body.name?.trim() || !Array.isArray(body.steps) || body.steps.length === 0) {
+    res.status(400).json({
+      error: "name and at least one step are required",
+      code: "VALIDATION_ERROR",
+    });
+    return;
+  }
+
+  try {
+    const script = await createSigningScript(userId, body);
+    res.status(201).json(script);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Invalid signing script",
+      code: "VALIDATION_ERROR",
+    });
+  }
+});
+
+signingRouter.get("/signing-scripts/:id", async (req, res: Response) => {
+  const script = await getSigningScript(getParam(req.params.id));
+  if (!script) {
+    res.status(404).json({ error: "Signing script not found", code: "NOT_FOUND" });
+    return;
+  }
+  res.json(script);
+});
+
+signingRouter.put("/signing-scripts/:id", async (req, res: Response) => {
+  const { userId, role } = getAuth(req);
+  if (role !== "dispatcher") {
+    res.status(403).json({
+      error: "Only dispatchers can update signing scripts",
+      code: "FORBIDDEN",
+    });
+    return;
+  }
+
+  try {
+    const script = await updateSigningScript(
+      getParam(req.params.id),
+      userId,
+      req.body as UpdateSigningScriptBody,
+    );
+    res.json(script);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Invalid signing script";
+    const status = message.includes("not found") ? 404 : 400;
+    res.status(status).json({
+      error: message,
+      code: status === 404 ? "NOT_FOUND" : "VALIDATION_ERROR",
+    });
+  }
+});
+
+signingRouter.delete("/signing-scripts/:id", async (req, res: Response) => {
+  const { userId, role } = getAuth(req);
+  if (role !== "dispatcher") {
+    res.status(403).json({
+      error: "Only dispatchers can delete signing scripts",
+      code: "FORBIDDEN",
+    });
+    return;
+  }
+
+  const deleted = await deleteSigningScript(getParam(req.params.id), userId);
+  if (!deleted) {
+    res.status(404).json({ error: "Signing script not found", code: "NOT_FOUND" });
+    return;
+  }
+  res.status(204).send();
+});
 
 signingRouter.get("/drivers", async (_req, res: Response) => {
   const drivers = await listDrivers();

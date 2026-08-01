@@ -164,9 +164,14 @@ export function DriversPage() {
             Filter, sort, and edit driver records in the table. Click a row to load the form.
           </p>
         </div>
-        <Link to="/documents" className="text-sm text-logistics-600 hover:underline">
-          ← Documents
-        </Link>
+        <div className="flex items-center gap-3 text-sm">
+          <Link to="/documents" className="text-logistics-600 hover:underline">
+            ← Documents
+          </Link>
+          <Link to="/signing-scripts" className="text-slate-500 hover:underline">
+            Scripts
+          </Link>
+        </div>
       </div>
 
       <div className="grid gap-8 xl:grid-cols-[1.6fr_1fr]">

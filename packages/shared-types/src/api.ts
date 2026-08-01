@@ -71,6 +71,9 @@ export type AuditAction =
   | "snapshot.restored"
   | "signing.request_created"
   | "signing.request_completed"
+  | "signing.script_created"
+  | "signing.script_updated"
+  | "signing.script_deleted"
   | "driver.upserted";
 
 export interface WsTokenResponse {
