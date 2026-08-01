@@ -235,8 +235,14 @@ export function DocumentEditorPage() {
         </Link>
         <h1 className="text-lg font-semibold">{document.title}</h1>
         <Link
+          to={`/documents/${id}/signing`}
+          className="ml-auto text-sm font-medium text-amber-700 hover:underline"
+        >
+          Driver sign link
+        </Link>
+        <Link
           to={`/documents/${id}/versions`}
-          className="ml-auto text-sm text-logistics-500 hover:underline"
+          className="text-sm text-logistics-500 hover:underline"
         >
           Versions & Audit
         </Link>

@@ -10,7 +10,7 @@ const bucket = process.env.S3_BUCKET ?? "logistic-pdf-editor-dev";
 
 export async function getUploadUrl(s3Key: string): Promise<string> {
   if (process.env.NODE_ENV === "development" && !process.env.S3_BUCKET) {
-    return `http://localhost:3001/dev-upload/${encodeURIComponent(s3Key)}`;
+    return `http://localhost:3001/api/dev-upload/${encodeURIComponent(s3Key)}`;
   }
 
   const command = new PutObjectCommand({
@@ -24,7 +24,7 @@ export async function getUploadUrl(s3Key: string): Promise<string> {
 
 export async function getDownloadUrl(s3Key: string): Promise<string> {
   if (process.env.NODE_ENV === "development" && !process.env.S3_BUCKET) {
-    return `http://localhost:3001/dev-download/${encodeURIComponent(s3Key)}`;
+    return `http://localhost:3001/api/dev-download/${encodeURIComponent(s3Key)}`;
   }
 
   const command = new GetObjectCommand({

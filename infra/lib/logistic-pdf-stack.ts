@@ -71,6 +71,50 @@ export class LogisticPdfStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
+    const driversTable = new dynamodb.Table(this, "Drivers", {
+      tableName: "logistic-pdf-Drivers",
+      partitionKey: { name: "driverId", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    driversTable.addGlobalSecondaryIndex({
+      indexName: "driverNumber-index",
+      partitionKey: { name: "driverNumber", type: dynamodb.AttributeType.STRING },
+    });
+
+    const signatureAssetsTable = new dynamodb.Table(this, "SignatureAssets", {
+      tableName: "logistic-pdf-SignatureAssets",
+      partitionKey: { name: "assetId", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    signatureAssetsTable.addGlobalSecondaryIndex({
+      indexName: "driverId-index",
+      partitionKey: { name: "driverId", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "createdAt", type: dynamodb.AttributeType.STRING },
+    });
+
+    const signingRequestsTable = new dynamodb.Table(this, "SigningRequests", {
+      tableName: "logistic-pdf-SigningRequests",
+      partitionKey: { name: "requestId", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      timeToLiveAttribute: "ttl",
+    });
+
+    signingRequestsTable.addGlobalSecondaryIndex({
+      indexName: "documentId-index",
+      partitionKey: { name: "documentId", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "createdAt", type: dynamodb.AttributeType.STRING },
+    });
+
+    signingRequestsTable.addGlobalSecondaryIndex({
+      indexName: "tokenHash-index",
+      partitionKey: { name: "tokenHash", type: dynamodb.AttributeType.STRING },
+    });
+
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: "logistic-pdf-users",
       selfSignUpEnabled: false,
@@ -172,6 +216,9 @@ export class LogisticPdfStack extends cdk.Stack {
     versionsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
     userRolesTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
     auditLogTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
+    driversTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
+    signatureAssetsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
+    signingRequestsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
 
     redisSecurityGroup.addIngressRule(
       fargateService.service.connections.securityGroups[0],

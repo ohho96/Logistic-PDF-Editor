@@ -1,6 +1,8 @@
 import express from "express";
 import cors from "cors";
 import { router } from "./routes.js";
+import { signingRouter } from "./signing-routes.js";
+import { publicSigningRouter } from "./public-signing-routes.js";
 import { createDevToken } from "./auth.js";
 
 const port = Number(process.env.PORT ?? "3001");
@@ -8,7 +10,7 @@ const port = Number(process.env.PORT ?? "3001");
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "8mb" }));
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
@@ -24,7 +26,11 @@ if (process.env.NODE_ENV === "development") {
   });
 }
 
+// Public, token-gated signing endpoints (no login).
+app.use("/api/public", publicSigningRouter);
+
 app.use("/api", router);
+app.use("/api", signingRouter);
 
 app.use(
   (
