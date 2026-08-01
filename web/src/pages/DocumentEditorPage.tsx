@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { Annotation, UserRole } from "@logistic-pdf/shared-types";
+import { parseStoredAnnotation } from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
 import { YjsSyncProvider } from "../lib/yjs-provider";
@@ -49,7 +50,11 @@ function SyncedEditor({
   const formValueEntries = useYMap(provider.handles.formFields);
 
   const annotations: Annotation[] = useMemo(
-    () => Array.from(annotationEntries.values()),
+    () =>
+      Array.from(annotationEntries.values()).flatMap((raw) => {
+        const parsed = parseStoredAnnotation(raw);
+        return parsed ? [parsed] : [];
+      }),
     [annotationEntries],
   );
 

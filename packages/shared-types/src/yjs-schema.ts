@@ -8,14 +8,18 @@ import { YJS_KEYS } from "./domain.js";
 
 export interface YjsDocumentHandles {
   doc: Y.Doc;
-  annotations: Y.Map<Annotation>;
+  /**
+   * Annotation values are JSON strings for Yrs/YSwift ↔ Yjs interop.
+   * Use {@link parseStoredAnnotation} / {@link getAllAnnotations} at read boundaries.
+   */
+  annotations: Y.Map<string>;
   formFields: Y.Map<FormFieldValue>;
   docMeta: Y.Map<string | DocMeta["status"]>;
 }
 
 export function createCollaborativeDoc(): YjsDocumentHandles {
   const doc = new Y.Doc();
-  const annotations = doc.getMap<Annotation>(YJS_KEYS.annotations);
+  const annotations = doc.getMap<string>(YJS_KEYS.annotations);
   const formFields = doc.getMap<FormFieldValue>(YJS_KEYS.formFields);
   const docMeta = doc.getMap<string | DocMeta["status"]>(YJS_KEYS.docMeta);
 
@@ -57,13 +61,58 @@ export function readDocMeta(handles: YjsDocumentHandles): DocMeta | null {
   };
 }
 
+export function serializeAnnotation(annotation: Annotation): string {
+  return JSON.stringify(annotation);
+}
+
+/**
+ * Parses an annotation stored in the shared Y.Map.
+ * Accepts JSON strings (Yrs/YSwift + current web) and legacy object values.
+ */
+export function parseStoredAnnotation(raw: unknown): Annotation | null {
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!isAnnotation(parsed)) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  if (isAnnotation(raw)) {
+    return raw;
+  }
+
+  return null;
+}
+
+function isAnnotation(value: unknown): value is Annotation {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.type === "string" &&
+    typeof record.page === "number" &&
+    typeof record.authorId === "string" &&
+    typeof record.createdAt === "string" &&
+    typeof record.payload === "object" &&
+    record.payload !== null
+  );
+}
+
 export function addAnnotation(
   handles: YjsDocumentHandles,
   annotation: Annotation,
   origin?: unknown,
 ): void {
   handles.doc.transact(() => {
-    handles.annotations.set(annotation.id, annotation);
+    handles.annotations.set(annotation.id, serializeAnnotation(annotation));
   }, origin);
 }
 
@@ -154,7 +203,14 @@ export function updateActiveVersionId(
 }
 
 export function getAllAnnotations(handles: YjsDocumentHandles): Annotation[] {
-  return Array.from(handles.annotations.values());
+  const annotations: Annotation[] = [];
+  for (const raw of handles.annotations.values()) {
+    const parsed = parseStoredAnnotation(raw);
+    if (parsed) {
+      annotations.push(parsed);
+    }
+  }
+  return annotations;
 }
 
 export function getAllFormFields(handles: YjsDocumentHandles): FormFieldValue[] {

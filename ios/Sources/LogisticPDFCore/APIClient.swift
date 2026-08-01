@@ -52,7 +52,11 @@ public struct APIClient: Sendable {
     }
 
     private func buildRequest(path: String, method: String) -> URLRequest {
-        var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        guard let url = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL else {
+            return URLRequest(url: baseURL)
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request
