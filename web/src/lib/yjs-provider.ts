@@ -1,7 +1,10 @@
 import * as Y from "yjs";
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate } from "y-protocols/awareness";
 import {
+  WS_MESSAGE_TYPE,
   createCollaborativeDoc,
+  decodeWsMessage,
+  encodeWsMessage,
   initDocMeta,
   type YjsDocumentHandles,
 } from "@logistic-pdf/shared-types";
@@ -53,13 +56,17 @@ export class YjsSyncProvider {
       }
 
       const data = new Uint8Array(event.data as ArrayBuffer);
-
-      if (data[0] === 1) {
-        applyAwarenessUpdate(this.awareness, data.slice(1), this);
+      const decoded = decodeWsMessage(data);
+      if (!decoded) {
         return;
       }
 
-      Y.applyUpdate(this.handles.doc, data, this);
+      if (decoded.type === WS_MESSAGE_TYPE.AWARENESS) {
+        applyAwarenessUpdate(this.awareness, decoded.payload, this);
+        return;
+      }
+
+      Y.applyUpdate(this.handles.doc, decoded.payload, this);
     };
 
     this.ws.onclose = () => {
@@ -90,7 +97,7 @@ export class YjsSyncProvider {
     if (origin === this || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return;
     }
-    this.ws.send(update);
+    this.ws.send(encodeWsMessage(WS_MESSAGE_TYPE.SYNC_UPDATE, update));
   };
 
   private handleAwarenessUpdate = (
@@ -103,10 +110,7 @@ export class YjsSyncProvider {
 
     const changedClients = added.concat(updated, removed);
     const update = encodeAwarenessUpdate(this.awareness, changedClients);
-    const payload = new Uint8Array(update.length + 1);
-    payload[0] = 1;
-    payload.set(update, 1);
-    this.ws.send(payload);
+    this.ws.send(encodeWsMessage(WS_MESSAGE_TYPE.AWARENESS, update));
   };
 
   private scheduleReconnect(): void {

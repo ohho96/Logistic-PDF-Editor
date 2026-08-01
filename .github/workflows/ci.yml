@@ -12,9 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # version comes from package.json "packageManager" (pnpm@9.15.0)
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
       - uses: actions/setup-node@v4
         with:
@@ -42,9 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # version comes from package.json "packageManager" (pnpm@9.15.0)
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
       - uses: actions/setup-node@v4
         with:
@@ -54,8 +52,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Vite/Node resolve shared-types via package exports → dist/
+      - name: Build shared types
+        run: pnpm --filter @logistic-pdf/shared-types build
+
       - name: Install Playwright browsers
-        run: pnpm --filter web exec playwright install --with-deps chromium
+        run: pnpm --filter @logistic-pdf/web exec playwright install --with-deps chromium
 
       - name: Run Playwright tests
-        run: pnpm --filter web run test:e2e
+        run: pnpm --filter @logistic-pdf/web run test:e2e
