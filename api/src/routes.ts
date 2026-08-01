@@ -6,7 +6,7 @@ import type {
   RegisterDriverRequest,
   ShareDocumentRequest,
 } from "@logistic-pdf/shared-types";
-import { authMiddleware, type AuthenticatedRequest } from "./auth-middleware.js";
+import { type AuthenticatedRequest } from "./auth-middleware.js";
 import { getDownloadUrl, getUploadUrl, getDevFile, uploadDevFile } from "./s3.js";
 import {
   appendAuditLog,
