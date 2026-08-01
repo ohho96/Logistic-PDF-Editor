@@ -1,12 +1,19 @@
+import { useMemo } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import type { CellComponent, ColumnDefinition } from "tabulator-tables";
+import type { DocumentSummary } from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
+import { DataTable } from "../components/DataTable";
+
+type DocumentRow = DocumentSummary & Record<string, unknown>;
 
 export function DocumentListPage() {
   const { token, isAuthenticated, login } = useAuth();
   const queryClient = useQueryClient();
   const api = createApiClient(token);
+  const navigate = useNavigate();
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["documents", token],
@@ -20,6 +27,65 @@ export function DocumentListPage() {
       void queryClient.invalidateQueries({ queryKey: ["documents"] });
     },
   });
+
+  const rows = useMemo<DocumentRow[]>(
+    () => (data?.items ?? []).map((doc) => ({ ...doc })),
+    [data?.items],
+  );
+
+  const columns = useMemo<ColumnDefinition[]>(
+    () => [
+      {
+        title: "Title",
+        field: "title",
+        headerFilter: "input",
+        minWidth: 180,
+      },
+      {
+        title: "Status",
+        field: "status",
+        headerFilter: "list",
+        headerFilterParams: {
+          values: { draft: "Draft", in_transit: "In transit", delivered: "Delivered" },
+          clearable: true,
+        },
+        width: 130,
+        formatter: (cell: CellComponent) => {
+          const status = String(cell.getValue() ?? "");
+          return status.replaceAll("_", " ");
+        },
+      },
+      {
+        title: "Updated",
+        field: "updatedAt",
+        width: 140,
+        sorter: "datetime",
+        formatter: (cell: CellComponent) => {
+          const raw = cell.getValue();
+          if (typeof raw !== "string") {
+            return "";
+          }
+          return new Date(raw).toLocaleDateString();
+        },
+      },
+      {
+        title: "Actions",
+        field: "documentId",
+        headerSort: false,
+        width: 220,
+        formatter: (cell: CellComponent) => {
+          const id = String(cell.getValue() ?? "");
+          return `
+            <div class="flex gap-2 text-xs">
+              <a class="font-semibold text-blue-700 underline" href="/documents/${id}/edit">Edit</a>
+              <a class="font-semibold text-amber-700 underline" href="/documents/${id}/signing">Driver sign</a>
+            </div>
+          `;
+        },
+      },
+    ],
+    [],
+  );
 
   if (!isAuthenticated) {
     return (
@@ -47,9 +113,14 @@ export function DocumentListPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl p-8">
+    <div className="mx-auto max-w-6xl p-8">
       <div className="mb-6 flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Documents</h1>
+        <div>
+          <h1 className="text-2xl font-bold">Documents</h1>
+          <p className="text-sm text-slate-500">
+            Sort and filter paperwork. Double-click a row to open the editor.
+          </p>
+        </div>
         <div className="flex items-center gap-2">
           <Link
             to="/drivers"
@@ -68,49 +139,21 @@ export function DocumentListPage() {
         </div>
       </div>
 
-      {isLoading && <p className="text-gray-500">Loading...</p>}
-      {error && <p className="text-red-600">{(error as Error).message}</p>}
+      {isLoading && <p className="mb-3 text-gray-500">Loading...</p>}
+      {error && <p className="mb-3 text-red-600">{(error as Error).message}</p>}
 
-      <div className="space-y-2">
-        {(data?.items ?? []).map((doc) => (
-          <div
-            key={doc.documentId}
-            className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-semibold">{doc.title}</h2>
-                <p className="text-sm text-gray-500">
-                  Status: {doc.status} · Updated {new Date(doc.updatedAt).toLocaleDateString()}
-                </p>
-                <div className="mt-2 flex gap-3 text-xs">
-                  <Link
-                    to={`/documents/${doc.documentId}/edit`}
-                    className="font-medium text-logistics-600 hover:underline"
-                  >
-                    Edit
-                  </Link>
-                  <Link
-                    to={`/documents/${doc.documentId}/signing`}
-                    className="font-medium text-amber-700 hover:underline"
-                  >
-                    Driver sign link
-                  </Link>
-                </div>
-              </div>
-              <Link
-                to={`/documents/${doc.documentId}/edit`}
-                className="rounded bg-logistics-100 px-2 py-1 text-xs font-medium text-logistics-700"
-              >
-                Open
-              </Link>
-            </div>
-          </div>
-        ))}
-
-        {(data?.items ?? []).length === 0 && !isLoading && (
-          <p className="text-center text-gray-500">No documents yet. Create one to get started.</p>
-        )}
+      <div className="rounded-2xl border border-slate-200 bg-white p-3">
+        <DataTable
+          data={rows}
+          columns={columns}
+          emptyText="No documents yet. Create one to get started."
+          events={{
+            rowDblClick: (_event, row) => {
+              const doc = row.getData() as DocumentRow;
+              void navigate(`/documents/${doc.documentId}/edit`);
+            },
+          }}
+        />
       </div>
     </div>
   );

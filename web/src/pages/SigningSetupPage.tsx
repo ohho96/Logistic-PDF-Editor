@@ -1,11 +1,15 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PdfRect, SigningFieldKind } from "@logistic-pdf/shared-types";
+import type { CellComponent, ColumnDefinition } from "tabulator-tables";
+import type { PdfRect, SigningFieldKind, SigningRequest } from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
 import { createSigningApi } from "../lib/signing-api";
 import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-loader";
+import { DataTable } from "../components/DataTable";
+
+type SigningRequestRow = SigningRequest & Record<string, unknown>;
 
 interface DraftField {
   localId: string;
@@ -92,6 +96,60 @@ export function SigningSetupPage() {
   const pageFields = useMemo(
     () => fields.filter((field) => field.page === page),
     [fields, page],
+  );
+
+  const requestRows = useMemo<SigningRequestRow[]>(
+    () => (existingRequests?.items ?? []).map((request) => ({ ...request })),
+    [existingRequests?.items],
+  );
+
+  const requestColumns = useMemo<ColumnDefinition[]>(
+    () => [
+      {
+        title: "Status",
+        field: "status",
+        width: 110,
+        headerFilter: "list",
+        headerFilterParams: {
+          values: {
+            pending: "pending",
+            in_progress: "in_progress",
+            completed: "completed",
+            expired: "expired",
+          },
+          clearable: true,
+        },
+      },
+      {
+        title: "Fields",
+        field: "fields",
+        width: 80,
+        hozAlign: "center",
+        formatter: (cell: CellComponent) => {
+          const value = cell.getValue();
+          return Array.isArray(value) ? String(value.length) : "0";
+        },
+      },
+      {
+        title: "Created",
+        field: "createdAt",
+        formatter: (cell: CellComponent) => {
+          const raw = cell.getValue();
+          return typeof raw === "string" ? new Date(raw).toLocaleString() : "";
+        },
+      },
+      {
+        title: "Link",
+        field: "publicToken",
+        headerSort: false,
+        formatter: (cell: CellComponent) => {
+          const token = String(cell.getValue() ?? "");
+          const href = `/sign/${token}`;
+          return `<a class="text-amber-700 underline" href="${href}" target="_blank" rel="noreferrer">Open</a>`;
+        },
+      },
+    ],
+    [],
   );
 
   if (!isAuthenticated || !id) {
@@ -260,15 +318,17 @@ export function SigningSetupPage() {
           </div>
 
           <div className="rounded-2xl bg-white p-4 shadow-sm">
-            <p className="mb-2 text-sm font-medium text-slate-700">Recent links</p>
-            <div className="space-y-2">
-              {(existingRequests?.items ?? []).slice(0, 5).map((request) => (
-                <div key={request.requestId} className="rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                  <p className="font-medium text-slate-800">{request.status}</p>
-                  <p className="text-slate-500">{new Date(request.createdAt).toLocaleString()}</p>
-                </div>
-              ))}
-            </div>
+            <p className="mb-2 text-sm font-medium text-slate-700">Signing links</p>
+            <DataTable
+              data={requestRows}
+              columns={requestColumns}
+              emptyText="No links yet"
+              options={{
+                height: "240px",
+                paginationSize: 5,
+                paginationSizeSelector: [5, 10],
+              }}
+            />
           </div>
         </aside>
 
