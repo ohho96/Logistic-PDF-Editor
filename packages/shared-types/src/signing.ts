@@ -2,6 +2,9 @@ import type { PdfRect } from "./domain.js";
 
 export type SigningFieldKind = "signature" | "initials";
 
+/** What the driver does on a guided script step. */
+export type SigningScriptStepAction = "read" | "signature" | "initials";
+
 export type SigningRequestStatus =
   | "pending"
   | "in_progress"
@@ -43,7 +46,72 @@ export interface SigningField {
   rect: PdfRect;
   label: string;
   required: boolean;
+  /** Short explanation shown to the driver for this mark. */
+  instruction?: string;
+  /** Display / wizard order (ascending). */
+  order?: number;
+  /** Links this field to a script step snapshot. */
+  scriptStepId?: string;
   capture?: SigningFieldCapture;
+}
+
+/**
+ * Reusable dispatcher-authored guide that walks drivers through
+ * what they are reading, initialing, and signing.
+ */
+export interface SigningScriptStep {
+  stepId: string;
+  order: number;
+  title: string;
+  /** Plain-language explanation of what this step means. */
+  body: string;
+  action: SigningScriptStepAction;
+  /** Suggested label when placing the mark on a PDF. */
+  fieldLabel?: string;
+}
+
+export interface SigningScript {
+  scriptId: string;
+  name: string;
+  description: string;
+  steps: SigningScriptStep[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSigningScriptBody {
+  name: string;
+  description?: string;
+  steps: Array<{
+    title: string;
+    body: string;
+    action: SigningScriptStepAction;
+    fieldLabel?: string;
+  }>;
+}
+
+export interface UpdateSigningScriptBody {
+  name?: string;
+  description?: string;
+  steps?: Array<{
+    stepId?: string;
+    title: string;
+    body: string;
+    action: SigningScriptStepAction;
+    fieldLabel?: string;
+  }>;
+}
+
+/** Snapshot of a script step attached to a signing request. */
+export interface SigningGuideStep {
+  stepId: string;
+  order: number;
+  title: string;
+  body: string;
+  action: SigningScriptStepAction;
+  /** Present when the step requires a signature or initials mark. */
+  fieldId?: string;
 }
 
 export interface SigningRequest {
@@ -53,6 +121,10 @@ export interface SigningRequest {
   title: string;
   status: SigningRequestStatus;
   fields: SigningField[];
+  /** Ordered guide steps (script snapshot or generated from fields). */
+  steps: SigningGuideStep[];
+  scriptId?: string;
+  scriptName?: string;
   createdBy: string;
   createdAt: string;
   expiresAt: string;
@@ -70,12 +142,17 @@ export interface CreateDriverRequest {
 
 export interface CreateSigningRequestBody {
   title?: string;
+  /** Optional reusable script to snapshot into the request. */
+  scriptId?: string;
   fields: Array<{
     kind: SigningFieldKind;
     page: number;
     rect: PdfRect;
     label: string;
     required?: boolean;
+    instruction?: string;
+    order?: number;
+    scriptStepId?: string;
   }>;
   /** Hours until the public link expires. Defaults to 72. */
   expiresInHours?: number;
@@ -95,6 +172,16 @@ export interface PublicSigningSession {
   expiresAt: string;
   documentId: string;
   documentDownloadUrl: string;
+  scriptName?: string;
+  steps: Array<{
+    stepId: string;
+    order: number;
+    title: string;
+    body: string;
+    action: SigningScriptStepAction;
+    fieldId?: string;
+    completed: boolean;
+  }>;
   fields: Array<{
     fieldId: string;
     kind: SigningFieldKind;
@@ -102,6 +189,9 @@ export interface PublicSigningSession {
     rect: PdfRect;
     label: string;
     required: boolean;
+    instruction?: string;
+    order?: number;
+    scriptStepId?: string;
     completed: boolean;
   }>;
 }

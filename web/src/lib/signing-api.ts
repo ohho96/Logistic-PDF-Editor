@@ -2,14 +2,17 @@ import type {
   CreateDriverRequest,
   CreateSigningRequestBody,
   CreateSigningRequestResponse,
+  CreateSigningScriptBody,
   Driver,
   DriverLookupRequest,
   DriverLookupResponse,
   PublicSigningSession,
   SignatureAsset,
   SigningRequest,
+  SigningScript,
   SubmitSigningRequestBody,
   SubmitSigningResponse,
+  UpdateSigningScriptBody,
 } from "@logistic-pdf/shared-types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "/api";
@@ -59,6 +62,37 @@ export function createSigningApi(token: string) {
       request<{ driver: Driver; assets: SignatureAsset[] }>(`/drivers/${driverId}`, {
         token,
       }),
+
+    listSigningScripts: () =>
+      request<{ items: SigningScript[] }>("/signing-scripts", { token }),
+
+    createSigningScript: (body: CreateSigningScriptBody) =>
+      request<SigningScript>("/signing-scripts", {
+        token,
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    updateSigningScript: (scriptId: string, body: UpdateSigningScriptBody) =>
+      request<SigningScript>(`/signing-scripts/${scriptId}`, {
+        token,
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+
+    deleteSigningScript: async (scriptId: string) => {
+      const response = await fetch(
+        `${API_URL}/signing-scripts/${encodeURIComponent(scriptId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+      if (!response.ok && response.status !== 204) {
+        const body = await response.json().catch(() => ({ error: "Request failed" }));
+        throw new Error((body as { error?: string }).error ?? "Request failed");
+      }
+    },
 
     listSigningRequests: (documentId: string) =>
       request<{ items: SigningRequest[] }>(`/documents/${documentId}/signing-requests`, {

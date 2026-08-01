@@ -115,6 +115,13 @@ export class LogisticPdfStack extends cdk.Stack {
       partitionKey: { name: "tokenHash", type: dynamodb.AttributeType.STRING },
     });
 
+    const signingScriptsTable = new dynamodb.Table(this, "SigningScripts", {
+      tableName: "logistic-pdf-SigningScripts",
+      partitionKey: { name: "scriptId", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: "logistic-pdf-users",
       selfSignUpEnabled: false,
@@ -219,6 +226,7 @@ export class LogisticPdfStack extends cdk.Stack {
     driversTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
     signatureAssetsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
     signingRequestsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
+    signingScriptsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
 
     redisSecurityGroup.addIngressRule(
       fargateService.service.connections.securityGroups[0],

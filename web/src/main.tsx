@@ -7,6 +7,7 @@ import { DocumentListPage } from "./pages/DocumentListPage";
 import { DocumentEditorPage } from "./pages/DocumentEditorPage";
 import { DocumentVersionsPage } from "./pages/DocumentVersionsPage";
 import { DriversPage } from "./pages/DriversPage";
+import { SigningScriptsPage } from "./pages/SigningScriptsPage";
 import { SigningSetupPage } from "./pages/SigningSetupPage";
 import { DriverSigningPage } from "./pages/DriverSigningPage";
 import "./index.css";
@@ -25,6 +26,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/documents/:id/versions" element={<DocumentVersionsPage />} />
             <Route path="/documents/:id/signing" element={<SigningSetupPage />} />
             <Route path="/drivers" element={<DriversPage />} />
+            <Route path="/signing-scripts" element={<SigningScriptsPage />} />
             <Route path="/sign/:token" element={<DriverSigningPage />} />
           </Routes>
         </BrowserRouter>

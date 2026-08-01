@@ -3,9 +3,12 @@ import {
   __resetSigningStoreForTests,
   completeSigningRequest,
   createSigningRequest,
+  createSigningScript,
   getSigningRequestByToken,
   listDrivers,
+  listSigningScripts,
   lookupDriverForSigning,
+  updateSigningScript,
   upsertDriver,
 } from "./signing-store.js";
 import { createDocument } from "./store.js";
@@ -93,5 +96,71 @@ describe("signing store", () => {
     const lookup = await lookupDriverForSigning("DRV-22", "555-2222");
     expect(lookup.found).toBe(true);
     expect(lookup.assets).toHaveLength(2);
+    expect(created.steps).toHaveLength(2);
+    expect(created.steps[0]?.body).toContain("signature");
+  });
+
+  it("creates and applies a step-by-step signing script", async () => {
+    const script = await createSigningScript("dispatcher-1", {
+      name: "BOL walkthrough",
+      description: "Explain each mark",
+      steps: [
+        {
+          title: "Read the load summary",
+          body: "Confirm destination, piece count, and appointment time.",
+          action: "read",
+        },
+        {
+          title: "Initial the seal number",
+          body: "Your initials confirm the seal matches the BOL.",
+          action: "initials",
+          fieldLabel: "Seal initials",
+        },
+        {
+          title: "Sign for delivery",
+          body: "Your signature confirms you received the freight as listed.",
+          action: "signature",
+          fieldLabel: "Delivery signature",
+        },
+      ],
+    });
+
+    expect(script.steps).toHaveLength(3);
+    expect((await listSigningScripts())[0]?.name).toBe("BOL walkthrough");
+
+    const updated = await updateSigningScript(script.scriptId, "dispatcher-1", {
+      name: "BOL guide",
+    });
+    expect(updated.name).toBe("BOL guide");
+
+    const { documentId } = await createDocument("BOL-SCRIPT", "dispatcher-1");
+    const created = await createSigningRequest(documentId, "dispatcher-1", {
+      scriptId: script.scriptId,
+      fields: [
+        {
+          kind: "initials",
+          page: 1,
+          rect: { x: 20, y: 30, width: 80, height: 40 },
+          label: "Seal initials",
+          scriptStepId: script.steps[1]!.stepId,
+        },
+        {
+          kind: "signature",
+          page: 1,
+          rect: { x: 120, y: 30, width: 160, height: 48 },
+          label: "Delivery signature",
+          scriptStepId: script.steps[2]!.stepId,
+        },
+      ],
+    });
+
+    expect(created.scriptName).toBe("BOL guide");
+    expect(created.steps).toHaveLength(3);
+    expect(created.steps[0]?.action).toBe("read");
+    expect(created.steps[1]?.fieldId).toBe(created.fields[0]?.fieldId);
+    expect(created.steps[2]?.body).toContain("received the freight");
+
+    const loaded = await getSigningRequestByToken(created.publicToken);
+    expect(loaded?.steps).toHaveLength(3);
   });
 });
