@@ -117,6 +117,16 @@ class DevStore {
     return this.versions.get(documentId) ?? [];
   }
 
+  getActiveS3Key(documentId: string): string | null {
+    const doc = this.documents.get(documentId);
+    if (!doc) {
+      return null;
+    }
+    const versions = this.versions.get(documentId) ?? [];
+    const active = versions.find((version) => version.versionId === doc.activeVersionId);
+    return active?.s3Key ?? null;
+  }
+
   shareDocument(
     documentId: string,
     ownerId: string,
@@ -394,6 +404,36 @@ export async function listVersions(
     uploadedAt: item.uploadedAt as string,
     pageCount: item.pageCount as number | undefined,
   }));
+}
+
+/** Internal helper for public signing links (token-gated, no user ACL). */
+export async function getActiveDocumentS3Key(
+  documentId: string,
+): Promise<string | null> {
+  if (useDevStore()) {
+    return devStore.getActiveS3Key(documentId);
+  }
+
+  const doc = await client.send(
+    new GetCommand({
+      TableName: `${tablePrefix}-Documents`,
+      Key: { documentId },
+    }),
+  );
+
+  const activeVersionId = doc.Item?.activeVersionId as string | undefined;
+  if (!activeVersionId) {
+    return null;
+  }
+
+  const version = await client.send(
+    new GetCommand({
+      TableName: `${tablePrefix}-DocumentVersions`,
+      Key: { versionId: activeVersionId },
+    }),
+  );
+
+  return (version.Item?.s3Key as string | undefined) ?? null;
 }
 
 export async function shareDocument(

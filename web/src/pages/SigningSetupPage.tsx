@@ -1,0 +1,332 @@
+import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { Link, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { PdfRect, SigningFieldKind } from "@logistic-pdf/shared-types";
+import { useAuth } from "../context/AuthContext";
+import { createApiClient } from "../lib/api-client";
+import { createSigningApi } from "../lib/signing-api";
+import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-loader";
+
+interface DraftField {
+  localId: string;
+  kind: SigningFieldKind;
+  page: number;
+  rect: PdfRect;
+  label: string;
+}
+
+export function SigningSetupPage() {
+  const { id } = useParams<{ id: string }>();
+  const { token, isAuthenticated } = useAuth();
+  const api = createApiClient(token);
+  const signingApi = createSigningApi(token);
+  const queryClient = useQueryClient();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [scale] = useState(1.25);
+  const [activeKind, setActiveKind] = useState<SigningFieldKind>("signature");
+  const [fields, setFields] = useState<DraftField[]>([]);
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  const [createdLink, setCreatedLink] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  const { data: document } = useQuery({
+    queryKey: ["document", id, token],
+    queryFn: () => api.getDocument(id!),
+    enabled: Boolean(id) && isAuthenticated,
+  });
+
+  const { data: existingRequests } = useQuery({
+    queryKey: ["signing-requests", id, token],
+    queryFn: () => signingApi.listSigningRequests(id!),
+    enabled: Boolean(id) && isAuthenticated,
+  });
+
+  const { data: media } = useQuery({
+    queryKey: ["signing-media", id, token],
+    queryFn: () => signingApi.getSigningMedia(id!),
+    enabled: Boolean(id) && isAuthenticated,
+  });
+
+  useQuery({
+    queryKey: ["signing-pdf-render", media?.downloadUrl, page, scale],
+    queryFn: async () => {
+      if (!media?.downloadUrl || !canvasRef.current) {
+        return null;
+      }
+      try {
+        const pdf = await loadPdfDocument(media.downloadUrl);
+        setTotalPages(pdf.numPages);
+        await renderPageToCanvas(pdf, page, canvasRef.current, scale);
+        setPdfError(null);
+        return true;
+      } catch (err) {
+        setPdfError(err instanceof Error ? err.message : "Unable to load PDF");
+        return null;
+      }
+    },
+    enabled: Boolean(media?.downloadUrl),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: () =>
+      signingApi.createSigningRequest(id!, {
+        title: `${document?.title ?? "Document"} — driver signing`,
+        fields: fields.map((field) => ({
+          kind: field.kind,
+          page: field.page,
+          rect: field.rect,
+          label: field.label,
+          required: true,
+        })),
+      }),
+    onSuccess: (result) => {
+      const absolute = `${window.location.origin}${result.publicUrlPath}`;
+      setCreatedLink(absolute);
+      void queryClient.invalidateQueries({ queryKey: ["signing-requests", id] });
+    },
+  });
+
+  const pageFields = useMemo(
+    () => fields.filter((field) => field.page === page),
+    [fields, page],
+  );
+
+  if (!isAuthenticated || !id) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <p className="text-slate-500">Sign in as a dispatcher to create signing links.</p>
+      </div>
+    );
+  }
+
+  const getPdfCoords = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return null;
+    }
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left) / scale,
+      y: (clientY - rect.top) / scale,
+    };
+  };
+
+  const onMouseDown = (event: MouseEvent) => {
+    const coords = getPdfCoords(event.clientX, event.clientY);
+    if (!coords) {
+      return;
+    }
+    setDragStart(coords);
+  };
+
+  const onMouseUp = (event: MouseEvent) => {
+    if (!dragStart) {
+      return;
+    }
+    const coords = getPdfCoords(event.clientX, event.clientY);
+    setDragStart(null);
+    if (!coords) {
+      return;
+    }
+
+    const rect: PdfRect = {
+      x: Math.min(dragStart.x, coords.x),
+      y: Math.min(dragStart.y, coords.y),
+      width: Math.max(80, Math.abs(coords.x - dragStart.x)),
+      height: Math.max(36, Math.abs(coords.y - dragStart.y)),
+    };
+
+    setFields((prev) => [
+      ...prev,
+      {
+        localId: crypto.randomUUID(),
+        kind: activeKind,
+        page,
+        rect,
+        label: activeKind === "initials" ? "Driver initials" : "Driver signature",
+      },
+    ]);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-100">
+      <div className="border-b bg-white px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3">
+          <Link to={`/documents/${id}/edit`} className="text-sm text-logistics-600 hover:underline">
+            ← Editor
+          </Link>
+          <h1 className="text-lg font-semibold">{document?.title ?? "Signing setup"}</h1>
+          <span className="text-sm text-slate-500">Mark where the driver signs / initials</span>
+        </div>
+      </div>
+
+      <div className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-[280px_1fr]">
+        <aside className="space-y-4">
+          <div className="rounded-2xl bg-white p-4 shadow-sm">
+            <p className="mb-3 text-sm font-medium text-slate-700">Place field</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveKind("signature")}
+                className={`flex-1 rounded-xl px-3 py-2 text-sm font-medium ${
+                  activeKind === "signature"
+                    ? "bg-amber-600 text-white"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                Signature
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveKind("initials")}
+                className={`flex-1 rounded-xl px-3 py-2 text-sm font-medium ${
+                  activeKind === "initials"
+                    ? "bg-amber-600 text-white"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                Initials
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              Drag on the document to mark a box. Drivers open the link on their phone — no login.
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white p-4 shadow-sm">
+            <p className="mb-2 text-sm font-medium text-slate-700">
+              Fields ({fields.length})
+            </p>
+            <div className="space-y-2">
+              {fields.map((field) => (
+                <div
+                  key={field.localId}
+                  className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"
+                >
+                  <span>
+                    p{field.page} · {field.kind}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-xs text-red-600"
+                    onClick={() =>
+                      setFields((prev) => prev.filter((item) => item.localId !== field.localId))
+                    }
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              {fields.length === 0 && (
+                <p className="text-xs text-slate-500">No fields yet.</p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={fields.length === 0 || createMutation.isPending}
+              onClick={() => createMutation.mutate()}
+              className="mt-4 w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              Create driver link
+            </button>
+            {createMutation.error && (
+              <p className="mt-2 text-xs text-red-600">
+                {(createMutation.error as Error).message}
+              </p>
+            )}
+            {createdLink && (
+              <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm">
+                <p className="font-medium text-amber-900">Send this link to the driver</p>
+                <a
+                  href={createdLink}
+                  className="mt-1 block break-all text-amber-800 underline"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {createdLink}
+                </a>
+                <button
+                  type="button"
+                  className="mt-2 text-xs font-semibold text-amber-900"
+                  onClick={() => void navigator.clipboard.writeText(createdLink)}
+                >
+                  Copy link
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl bg-white p-4 shadow-sm">
+            <p className="mb-2 text-sm font-medium text-slate-700">Recent links</p>
+            <div className="space-y-2">
+              {(existingRequests?.items ?? []).slice(0, 5).map((request) => (
+                <div key={request.requestId} className="rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                  <p className="font-medium text-slate-800">{request.status}</p>
+                  <p className="text-slate-500">{new Date(request.createdAt).toLocaleString()}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </aside>
+
+        <section className="rounded-2xl bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-sm text-slate-600">
+              Page {page} / {totalPages}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((value) => Math.max(1, value - 1))}
+                className="rounded-lg bg-slate-100 px-3 py-1 text-sm disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
+                className="rounded-lg bg-slate-100 px-3 py-1 text-sm disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+
+          {pdfError && (
+            <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+              {pdfError}. Upload a PDF version first, then mark fields.
+            </p>
+          )}
+
+          <div className="relative inline-block max-w-full overflow-auto">
+            <canvas
+              ref={canvasRef}
+              onMouseDown={onMouseDown}
+              onMouseUp={onMouseUp}
+              className="max-w-full cursor-crosshair shadow"
+            />
+            {pageFields.map((field) => (
+              <div
+                key={field.localId}
+                className="pointer-events-none absolute flex items-center justify-center border-2 border-dashed border-amber-600 bg-amber-400/20 text-xs font-semibold text-amber-900"
+                style={{
+                  left: field.rect.x * scale,
+                  top: field.rect.y * scale,
+                  width: field.rect.width * scale,
+                  height: field.rect.height * scale,
+                }}
+              >
+                {field.kind === "initials" ? "Initials" : "Sign"}
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

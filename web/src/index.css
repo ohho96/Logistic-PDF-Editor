@@ -2,6 +2,25 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --sign-ink: #0b1c2c;
+  --sign-fog: #d7e1ea;
+  --sign-amber: #d97706;
+  font-family: "Source Sans 3", "Segoe UI", sans-serif;
+}
+
 body {
   @apply bg-gray-50 text-gray-900 antialiased;
+}
+
+.font-display {
+  font-family: "Fraunces", Georgia, serif;
+}
+
+.driver-sign-shell {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(217, 119, 6, 0.28), transparent 34%),
+    radial-gradient(circle at 88% 0%, rgba(125, 211, 252, 0.18), transparent 40%),
+    linear-gradient(165deg, #08121d 0%, #12263a 48%, #0b1c2c 100%);
+  background-attachment: fixed;
 }

@@ -48,16 +48,24 @@ export function DocumentListPage() {
 
   return (
     <div className="mx-auto max-w-4xl p-8">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">Documents</h1>
-        <button
-          type="button"
-          onClick={() => createMutation.mutate(`BOL-${Date.now()}`)}
-          disabled={createMutation.isPending}
-          className="rounded bg-logistics-500 px-4 py-2 text-sm text-white hover:bg-logistics-600 disabled:opacity-50"
-        >
-          New Document
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/drivers"
+            className="rounded border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            Drivers
+          </Link>
+          <button
+            type="button"
+            onClick={() => createMutation.mutate(`BOL-${Date.now()}`)}
+            disabled={createMutation.isPending}
+            className="rounded bg-logistics-500 px-4 py-2 text-sm text-white hover:bg-logistics-600 disabled:opacity-50"
+          >
+            New Document
+          </button>
+        </div>
       </div>
 
       {isLoading && <p className="text-gray-500">Loading...</p>}
@@ -65,23 +73,39 @@ export function DocumentListPage() {
 
       <div className="space-y-2">
         {(data?.items ?? []).map((doc) => (
-          <Link
+          <div
             key={doc.documentId}
-            to={`/documents/${doc.documentId}/edit`}
-            className="block rounded-lg border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md"
+            className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-semibold">{doc.title}</h2>
                 <p className="text-sm text-gray-500">
                   Status: {doc.status} · Updated {new Date(doc.updatedAt).toLocaleDateString()}
                 </p>
+                <div className="mt-2 flex gap-3 text-xs">
+                  <Link
+                    to={`/documents/${doc.documentId}/edit`}
+                    className="font-medium text-logistics-600 hover:underline"
+                  >
+                    Edit
+                  </Link>
+                  <Link
+                    to={`/documents/${doc.documentId}/signing`}
+                    className="font-medium text-amber-700 hover:underline"
+                  >
+                    Driver sign link
+                  </Link>
+                </div>
               </div>
-              <span className="rounded bg-logistics-100 px-2 py-1 text-xs font-medium text-logistics-700">
+              <Link
+                to={`/documents/${doc.documentId}/edit`}
+                className="rounded bg-logistics-100 px-2 py-1 text-xs font-medium text-logistics-700"
+              >
                 Open
-              </span>
+              </Link>
             </div>
-          </Link>
+          </div>
         ))}
 
         {(data?.items ?? []).length === 0 && !isLoading && (

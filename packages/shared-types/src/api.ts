@@ -68,7 +68,10 @@ export type AuditAction =
   | "session.left"
   | "form.submitted"
   | "signature.applied"
-  | "snapshot.restored";
+  | "snapshot.restored"
+  | "signing.request_created"
+  | "signing.request_completed"
+  | "driver.upserted";
 
 export interface WsTokenResponse {
   token: string;

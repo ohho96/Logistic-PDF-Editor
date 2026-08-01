@@ -6,6 +6,9 @@ import { AuthProvider } from "./context/AuthContext";
 import { DocumentListPage } from "./pages/DocumentListPage";
 import { DocumentEditorPage } from "./pages/DocumentEditorPage";
 import { DocumentVersionsPage } from "./pages/DocumentVersionsPage";
+import { DriversPage } from "./pages/DriversPage";
+import { SigningSetupPage } from "./pages/SigningSetupPage";
+import { DriverSigningPage } from "./pages/DriverSigningPage";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -20,6 +23,9 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/documents" element={<DocumentListPage />} />
             <Route path="/documents/:id/edit" element={<DocumentEditorPage />} />
             <Route path="/documents/:id/versions" element={<DocumentVersionsPage />} />
+            <Route path="/documents/:id/signing" element={<SigningSetupPage />} />
+            <Route path="/drivers" element={<DriversPage />} />
+            <Route path="/sign/:token" element={<DriverSigningPage />} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>
