@@ -71,16 +71,19 @@ export function PdfViewer({
       }
 
       const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+
       return {
-        x: (clientX - rect.left) / scale,
-        y: (clientY - rect.top) / scale,
+        x: ((clientX - rect.left) * scaleX) / scale,
+        y: ((clientY - rect.top) * scaleY) / scale,
       };
     },
     [scale],
   );
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    const coords = getPdfCoords(e.clientX, e.clientY);
+  const handlePointerDown = (clientX: number, clientY: number): void => {
+    const coords = getPdfCoords(clientX, clientY);
     if (!coords) {
       return;
     }
@@ -95,8 +98,8 @@ export function PdfViewer({
     }
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    const coords = getPdfCoords(e.clientX, e.clientY);
+  const handlePointerMove = (clientX: number, clientY: number): void => {
+    const coords = getPdfCoords(clientX, clientY);
     if (!coords) {
       return;
     }
@@ -106,7 +109,7 @@ export function PdfViewer({
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent) => {
+  const handlePointerUp = (clientX: number, clientY: number): void => {
     if (isDrawing) {
       onEndFreehand();
       return;
@@ -116,7 +119,7 @@ export function PdfViewer({
       return;
     }
 
-    const coords = getPdfCoords(e.clientX, e.clientY);
+    const coords = getPdfCoords(clientX, clientY);
     if (!coords) {
       setDragStart(null);
       return;
@@ -130,8 +133,8 @@ export function PdfViewer({
     };
 
     if (rect.width < 5 && rect.height < 5) {
-      rect.width = 120;
-      rect.height = 40;
+      rect.width = 160;
+      rect.height = 50;
     }
 
     switch (activeTool) {
@@ -178,14 +181,24 @@ export function PdfViewer({
   };
 
   return (
-    <div className="relative inline-block">
+    <div className="relative inline-block max-w-full">
       <canvas
         ref={canvasRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        className="shadow-lg"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          canvasRef.current?.setPointerCapture(e.pointerId);
+          handlePointerDown(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => handlePointerMove(e.clientX, e.clientY)}
+        onPointerUp={(e) => {
+          handlePointerUp(e.clientX, e.clientY);
+          canvasRef.current?.releasePointerCapture(e.pointerId);
+        }}
+        onPointerCancel={(e) => {
+          handlePointerUp(e.clientX, e.clientY);
+          canvasRef.current?.releasePointerCapture(e.pointerId);
+        }}
+        className="max-w-full shadow-lg touch-none"
         style={{ cursor: activeTool === "select" ? "default" : "crosshair" }}
       />
       <AnnotationOverlay

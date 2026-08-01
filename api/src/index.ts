@@ -1,7 +1,10 @@
 import express from "express";
 import cors from "cors";
 import { router } from "./routes.js";
+import { authRouter } from "./auth-routes.js";
+import { authMiddleware } from "./auth-middleware.js";
 import { createDevToken } from "./auth.js";
+import { seedDevDriver } from "./drivers-store.js";
 
 const port = Number(process.env.PORT ?? "3001");
 
@@ -15,6 +18,8 @@ app.get("/health", (_req, res) => {
 });
 
 if (process.env.NODE_ENV === "development") {
+  seedDevDriver("+15555550100", "Demo Driver", "dev-driver-15555550100");
+
   app.get("/dev/token", (req, res) => {
     const userId = (req.query.userId as string) ?? "dev-user-1";
     const email = (req.query.email as string) ?? "dev@example.com";
@@ -24,7 +29,8 @@ if (process.env.NODE_ENV === "development") {
   });
 }
 
-app.use("/api", router);
+app.use("/api/auth", authRouter);
+app.use("/api", authMiddleware, router);
 
 app.use(
   (

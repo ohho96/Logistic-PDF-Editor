@@ -56,6 +56,39 @@ docker compose up
 - **Audit trail**: append-only event log
 - **Offline queue** (iOS): pending Yjs updates persisted locally
 
+## Driver phone login (Cognito + SNS)
+
+Dispatchers register drivers by phone number, then send a signing link via SMS.
+
+### Flow
+
+1. **Dispatcher** clicks **Send to driver** on a document (or registers driver first with name + phone).
+2. API creates a Cognito user for the driver (if needed), shares the document, and sends an SMS with a signing link via **Amazon SNS**.
+3. **Driver** opens the link on their phone → `/sign/:documentId?token=...`
+4. Driver taps **Send 6-digit code** → Cognito sends SMS OTP (or dev OTP logged to API console).
+5. Driver enters code → receives JWT → opens the document to sign.
+
+### Local dev test
+
+```bash
+# Demo driver is pre-seeded: +15555550100
+# 1. Login as dispatcher, create a document
+# 2. Send to driver with phone +15555550100
+# 3. Open the signing link on mobile (or browser)
+# 4. Check API terminal for [DEV OTP to ...]: 123456
+```
+
+### Production env vars
+
+```bash
+COGNITO_USER_POOL_ID=...
+COGNITO_CLIENT_ID=...
+SNS_TOPIC_ARN=...          # or direct SMS via PhoneNumber
+WEB_BASE_URL=https://app.example.com
+```
+
+Deploy CDK stack to provision Cognito (phone + SMS_OTP), SNS topic, Drivers table, and DriverInvites table.
+
 ## AWS Deployment
 
 ```bash

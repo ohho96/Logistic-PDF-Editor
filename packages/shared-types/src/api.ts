@@ -68,7 +68,9 @@ export type AuditAction =
   | "session.left"
   | "form.submitted"
   | "signature.applied"
-  | "snapshot.restored";
+  | "snapshot.restored"
+  | "driver.invited"
+  | "driver.registered";
 
 export interface WsTokenResponse {
   token: string;
@@ -104,3 +106,68 @@ export interface YjsSnapshotMeta {
 export type SerializedAnnotation = Annotation;
 export type SerializedFormField = FormFieldValue;
 export type SerializedDocMeta = DocMeta;
+
+export interface DriverRecord {
+  phoneNumber: string;
+  userId: string;
+  name: string;
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface RegisterDriverRequest {
+  phoneNumber: string;
+  name: string;
+}
+
+export interface RegisterDriverResponse {
+  phoneNumber: string;
+  userId: string;
+  name: string;
+}
+
+export interface InviteDriverRequest {
+  phoneNumber: string;
+}
+
+export interface InviteDriverResponse {
+  documentId: string;
+  phoneNumber: string;
+  signUrl: string;
+  inviteId: string;
+  expiresAt: string;
+}
+
+export interface PhoneAuthStartRequest {
+  phoneNumber: string;
+  documentId?: string;
+  inviteToken?: string;
+}
+
+export interface PhoneAuthStartResponse {
+  session: string;
+  phoneNumber: string;
+  message: string;
+}
+
+export interface PhoneAuthVerifyRequest {
+  phoneNumber: string;
+  code: string;
+  session: string;
+}
+
+export interface PhoneAuthVerifyResponse {
+  token: string;
+  refreshToken?: string;
+  expiresIn: number;
+  userId: string;
+  phoneNumber: string;
+  role: UserRole;
+}
+
+export interface InviteValidationResponse {
+  documentId: string;
+  phoneNumber: string;
+  documentTitle: string;
+  valid: boolean;
+}

@@ -110,18 +110,27 @@ export function useAnnotationTools({
 
   const handleSignature = useCallback(
     (rect: { x: number; y: number; width: number; height: number }, imageDataUrl: string) => {
-      createAnnotation(
-        "signature",
-        {
+      if (!provider || !permissions.canFillForms) {
+        return;
+      }
+
+      const annotation: Annotation = {
+        id: crypto.randomUUID(),
+        type: "signature",
+        page: currentPage,
+        authorId: userId,
+        createdAt: new Date().toISOString(),
+        payload: {
           kind: "signature",
           rect,
           imageDataUrl,
           signerName: userId,
         },
-        currentPage,
-      );
+      };
+
+      addAnnotation(provider.handles, annotation, userId);
     },
-    [createAnnotation, currentPage, userId],
+    [provider, userId, permissions.canFillForms, currentPage],
   );
 
   return {

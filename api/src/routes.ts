@@ -2,6 +2,8 @@ import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import type {
   CreateDocumentRequest,
+  InviteDriverRequest,
+  RegisterDriverRequest,
   ShareDocumentRequest,
 } from "@logistic-pdf/shared-types";
 import { authMiddleware, type AuthenticatedRequest } from "./auth-middleware.js";
@@ -18,12 +20,15 @@ import {
   shareDocument,
 } from "./store.js";
 import { restoreSnapshot } from "./snapshot-restore.js";
+import { registerDriver, getDriverByPhone, listDrivers, updateDriverUserId } from "./drivers-store.js";
+import { createDriverInvite, buildSignUrl } from "./invites-store.js";
+import { ensureDriverCognitoUser } from "./cognito-service.js";
+import { sendDriverInviteSms } from "./sns-service.js";
+import { normalizePhoneNumber } from "./phone-utils.js";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
 export const router: Router = Router();
-
-router.use(authMiddleware);
 
 function getAuth(req: Request): AuthenticatedRequest {
   return req as unknown as AuthenticatedRequest;
@@ -123,6 +128,124 @@ router.post("/documents/:id/share", async (req, res: Response) => {
   }
 
   res.json({ documentId, userId: body.userId, role: body.role });
+});
+
+router.post("/drivers", async (req, res: Response) => {
+  const { userId, role } = getAuth(req);
+
+  if (role !== "dispatcher") {
+    res.status(403).json({ error: "Only dispatchers can register drivers", code: "FORBIDDEN" });
+    return;
+  }
+
+  const body = req.body as RegisterDriverRequest;
+  if (!body.phoneNumber || !body.name) {
+    res.status(400).json({ error: "phoneNumber and name are required", code: "VALIDATION_ERROR" });
+    return;
+  }
+
+  try {
+    const phoneNumber = normalizePhoneNumber(body.phoneNumber);
+    const existing = await getDriverByPhone(phoneNumber);
+    if (existing) {
+      res.status(409).json({ error: "Driver already registered", code: "CONFLICT" });
+      return;
+    }
+
+    const cognitoUserId = await ensureDriverCognitoUser(phoneNumber, body.name);
+    const driver = await registerDriver(phoneNumber, body.name, userId, cognitoUserId);
+    await updateDriverUserId(phoneNumber, cognitoUserId);
+
+    res.status(201).json({
+      phoneNumber: driver.phoneNumber,
+      userId: driver.userId,
+      name: driver.name,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to register driver";
+    res.status(400).json({ error: message, code: "REGISTRATION_FAILED" });
+  }
+});
+
+router.get("/drivers", async (req, res: Response) => {
+  const { role } = getAuth(req);
+
+  if (role !== "dispatcher") {
+    res.status(403).json({ error: "Only dispatchers can list drivers", code: "FORBIDDEN" });
+    return;
+  }
+
+  const drivers = await listDrivers();
+  res.json({ items: drivers });
+});
+
+router.post("/documents/:id/invite-driver", async (req, res: Response) => {
+  const { userId, role } = getAuth(req);
+  const documentId = getParam(req.params.id);
+  const body = req.body as InviteDriverRequest;
+
+  if (role !== "dispatcher") {
+    res.status(403).json({ error: "Only dispatchers can invite drivers", code: "FORBIDDEN" });
+    return;
+  }
+
+  if (!body.phoneNumber) {
+    res.status(400).json({ error: "phoneNumber is required", code: "VALIDATION_ERROR" });
+    return;
+  }
+
+  try {
+    const phoneNumber = normalizePhoneNumber(body.phoneNumber);
+    const driver = await getDriverByPhone(phoneNumber);
+
+    if (!driver) {
+      res.status(404).json({
+        error: "Driver phone number is not registered",
+        code: "DRIVER_NOT_FOUND",
+      });
+      return;
+    }
+
+    const document = await getDocument(documentId, userId);
+    if (!document) {
+      res.status(404).json({ error: "Document not found", code: "NOT_FOUND" });
+      return;
+    }
+
+    await shareDocument(documentId, userId, driver.userId, "terminal");
+
+    const cognitoUserId = await ensureDriverCognitoUser(phoneNumber, driver.name);
+    if (cognitoUserId !== driver.userId) {
+      await updateDriverUserId(phoneNumber, cognitoUserId);
+      await shareDocument(documentId, userId, cognitoUserId, "terminal");
+    }
+
+    const invite = await createDriverInvite(documentId, phoneNumber, userId);
+    const signUrl = buildSignUrl(documentId, invite.inviteId);
+
+    const smsMessage =
+      `You have a document to sign: ${document.title}. ` +
+      `Open this link on your phone: ${signUrl}`;
+
+    await sendDriverInviteSms(phoneNumber, smsMessage);
+
+    await appendAuditLog(documentId, userId, "driver.invited", {
+      phoneNumber,
+      driverUserId: driver.userId,
+      inviteId: invite.inviteId,
+    });
+
+    res.status(201).json({
+      documentId,
+      phoneNumber,
+      signUrl,
+      inviteId: invite.inviteId,
+      expiresAt: invite.expiresAt,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to invite driver";
+    res.status(400).json({ error: message, code: "INVITE_FAILED" });
+  }
 });
 
 router.delete("/documents/:id/share/:targetUserId", async (req, res: Response) => {

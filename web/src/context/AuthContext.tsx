@@ -12,11 +12,18 @@ interface AuthState {
   token: string;
   userId: string;
   email: string;
+  phoneNumber?: string;
   role: UserRole;
 }
 
 interface AuthContextValue extends AuthState {
   login: (userId?: string, role?: UserRole) => Promise<void>;
+  loginWithToken: (params: {
+    token: string;
+    userId: string;
+    role: UserRole;
+    phoneNumber?: string;
+  }) => void;
   logout: () => void;
   isAuthenticated: boolean;
 }
@@ -32,17 +39,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return null;
   });
 
+  const persistAuth = useCallback((state: AuthState) => {
+    localStorage.setItem("auth", JSON.stringify(state));
+    setAuth(state);
+  }, []);
+
   const login = useCallback(async (userId = "dev-user-1", role: UserRole = "dispatcher") => {
     const token = await fetchDevToken(userId, role);
-    const state: AuthState = {
+    persistAuth({
       token,
       userId,
       email: `${userId}@example.com`,
       role,
-    };
-    localStorage.setItem("auth", JSON.stringify(state));
-    setAuth(state);
-  }, []);
+    });
+  }, [persistAuth]);
+
+  const loginWithToken = useCallback(
+    (params: {
+      token: string;
+      userId: string;
+      role: UserRole;
+      phoneNumber?: string;
+    }) => {
+      persistAuth({
+        token: params.token,
+        userId: params.userId,
+        email: "",
+        phoneNumber: params.phoneNumber,
+        role: params.role,
+      });
+    },
+    [persistAuth],
+  );
 
   const logout = useCallback(() => {
     localStorage.removeItem("auth");
@@ -53,8 +81,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     token: auth?.token ?? "",
     userId: auth?.userId ?? "",
     email: auth?.email ?? "",
+    phoneNumber: auth?.phoneNumber,
     role: auth?.role ?? "viewer",
     login,
+    loginWithToken,
     logout,
     isAuthenticated: auth !== null,
   };

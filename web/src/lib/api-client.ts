@@ -34,6 +34,55 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
+const AUTH_API_URL = API_URL.replace(/\/api\/?$/, "") + "/api/auth";
+
+export async function validateInvite(token: string): Promise<import("@logistic-pdf/shared-types").InviteValidationResponse> {
+  const response = await fetch(`${AUTH_API_URL}/invite/${encodeURIComponent(token)}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ error: "Invalid invite" }));
+    throw new Error((body as { error?: string }).error ?? "Invalid invite");
+  }
+  return response.json() as Promise<import("@logistic-pdf/shared-types").InviteValidationResponse>;
+}
+
+export async function startPhoneAuth(
+  phoneNumber: string,
+  documentId?: string,
+  inviteToken?: string,
+): Promise<import("@logistic-pdf/shared-types").PhoneAuthStartResponse> {
+  const response = await fetch(`${AUTH_API_URL}/phone/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phoneNumber, documentId, inviteToken }),
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ error: "Failed to send code" }));
+    throw new Error((body as { error?: string }).error ?? "Failed to send code");
+  }
+
+  return response.json() as Promise<import("@logistic-pdf/shared-types").PhoneAuthStartResponse>;
+}
+
+export async function verifyPhoneAuth(
+  phoneNumber: string,
+  code: string,
+  session: string,
+): Promise<import("@logistic-pdf/shared-types").PhoneAuthVerifyResponse> {
+  const response = await fetch(`${AUTH_API_URL}/phone/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phoneNumber, code, session }),
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ error: "Verification failed" }));
+    throw new Error((body as { error?: string }).error ?? "Verification failed");
+  }
+
+  return response.json() as Promise<import("@logistic-pdf/shared-types").PhoneAuthVerifyResponse>;
+}
+
 export function createApiClient(token: string) {
   return {
     listDocuments: () =>
@@ -59,6 +108,34 @@ export function createApiClient(token: string) {
         { token, method: "POST", body: formData },
       );
     },
+
+    registerDriver: (phoneNumber: string, name: string) =>
+      request<import("@logistic-pdf/shared-types").RegisterDriverResponse>(
+        "/drivers",
+        {
+          token,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phoneNumber, name }),
+        },
+      ),
+
+    listDrivers: () =>
+      request<{ items: import("@logistic-pdf/shared-types").DriverRecord[] }>(
+        "/drivers",
+        { token },
+      ),
+
+    inviteDriver: (documentId: string, phoneNumber: string) =>
+      request<import("@logistic-pdf/shared-types").InviteDriverResponse>(
+        `/documents/${documentId}/invite-driver`,
+        {
+          token,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phoneNumber }),
+        },
+      ),
 
     uploadVersion: (documentId: string, file?: File) => {
       const formData = new FormData();
