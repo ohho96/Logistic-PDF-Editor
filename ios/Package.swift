@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "LogisticPDFCore", targets: ["LogisticPDFCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/y-crdt/yswift.git", from: "0.1.0"),
+        .package(url: "https://github.com/y-crdt/yswift.git", from: "0.2.1"),
     ],
     targets: [
         .target(

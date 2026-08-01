@@ -11,11 +11,14 @@ public final class DocumentEditorViewModel: ObservableObject {
     @Published public var selectedTool: EditorTool = .select
     @Published public var selectedStamp = stampLabels[0]
     @Published public var errorMessage: String?
+    @Published public var localPDFURL: URL?
 
     private let apiClient: APIClient
     private let userId: String
     private var sync: YjsWebSocketSync?
     private let offlineQueue = OfflineUpdateQueue()
+    private let collaborativeDocument = CollaborativeDocument()
+    private var documentId: String?
 
     public enum EditorTool: String, CaseIterable {
         case select
@@ -28,6 +31,12 @@ public final class DocumentEditorViewModel: ObservableObject {
     public init(apiClient: APIClient, userId: String) {
         self.apiClient = apiClient
         self.userId = userId
+
+        collaborativeDocument.onAnnotationsChanged = { [weak self] annotations in
+            Task { @MainActor in
+                self?.annotations = annotations
+            }
+        }
     }
 
     public var canAnnotate: Bool {
@@ -36,18 +45,26 @@ public final class DocumentEditorViewModel: ObservableObject {
     }
 
     public func loadDocument(id: String) async {
-        do {
-            document = try await apiClient.getDocument(id: id)
-            let wsInfo = try await apiClient.getWsToken(documentId: id)
+        documentId = id
 
+        do {
+            let detail = try await apiClient.getDocument(id: id)
+            document = detail
+
+            if let pdfURL = try await downloadPDF(from: detail.downloadUrl, documentId: id) {
+                localPDFURL = pdfURL
+            }
+
+            let wsInfo = try await apiClient.getWsToken(documentId: id)
             let syncClient = YjsWebSocketSync(
                 documentId: id,
                 token: wsInfo.token,
                 wsBaseUrl: wsInfo.wsUrl
             )
+            await syncClient.setDelegate(self)
             sync = syncClient
             await syncClient.connect()
-            syncState = .connected
+            await flushOfflineQueue(for: id)
         } catch {
             errorMessage = error.localizedDescription
             syncState = .disconnected
@@ -65,7 +82,7 @@ public final class DocumentEditorViewModel: ObservableObject {
             createdAt: ISO8601DateFormatter().string(from: Date()),
             payload: .stamp(rect: rect, label: selectedStamp, color: "#dc2626")
         )
-        annotations.append(annotation)
+        publishAnnotation(annotation)
     }
 
     public func addFreehand(points: [Point]) {
@@ -79,7 +96,7 @@ public final class DocumentEditorViewModel: ObservableObject {
             createdAt: ISO8601DateFormatter().string(from: Date()),
             payload: .freehand(points: points, strokeWidth: 2, color: "#000000")
         )
-        annotations.append(annotation)
+        publishAnnotation(annotation)
     }
 
     public func addHighlight(at rect: PdfRect) {
@@ -93,32 +110,116 @@ public final class DocumentEditorViewModel: ObservableObject {
             createdAt: ISO8601DateFormatter().string(from: Date()),
             payload: .highlight(rect: rect, color: "#ffff0080")
         )
-        annotations.append(annotation)
+        publishAnnotation(annotation)
     }
 
     public func disconnect() {
-        sync?.disconnect()
+        let currentSync = sync
+        sync = nil
+        Task {
+            await currentSync?.disconnect()
+        }
+    }
+
+    private func publishAnnotation(_ annotation: Annotation) {
+        let update = collaborativeDocument.upsertAnnotation(annotation)
+        annotations = collaborativeDocument.allAnnotations()
+
+        guard let documentId else { return }
+
+        Task {
+            do {
+                guard let sync else {
+                    await offlineQueue.enqueue(
+                        PendingUpdate(documentId: documentId, data: update)
+                    )
+                    return
+                }
+                try await sync.sendUpdate(update)
+            } catch {
+                await offlineQueue.enqueue(
+                    PendingUpdate(documentId: documentId, data: update)
+                )
+                await MainActor.run {
+                    self.errorMessage = "Drawing saved offline; will sync when reconnected."
+                }
+            }
+        }
+    }
+
+    private func flushOfflineQueue(for documentId: String) async {
+        let pending = await offlineQueue.dequeueAll(for: documentId)
+        guard let sync, !pending.isEmpty else { return }
+
+        for update in pending {
+            do {
+                try await sync.sendUpdate(update.data)
+            } catch {
+                await offlineQueue.enqueue(update)
+                break
+            }
+        }
+    }
+
+    private func downloadPDF(from urlString: String, documentId: String) async throws -> URL? {
+        guard !urlString.isEmpty, let remoteURL = URL(string: urlString) else {
+            return nil
+        }
+
+        let (tempURL, response) = try await URLSession.shared.download(from: remoteURL)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            return nil
+        }
+
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(documentId).pdf")
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.moveItem(at: tempURL, to: dest)
+        return dest
+    }
+}
+
+extension DocumentEditorViewModel: YjsSyncDelegate {
+    public func syncDidReceiveUpdate(_ data: Data) async {
+        await MainActor.run {
+            collaborativeDocument.applyRemoteUpdate(data)
+            annotations = collaborativeDocument.allAnnotations()
+        }
+    }
+
+    public func syncConnectionStateChanged(_ state: SyncConnectionState) async {
+        let documentId = await MainActor.run { () -> String? in
+            self.syncState = state
+            return self.documentId
+        }
+
+        if state == .connected, let documentId {
+            await flushOfflineQueue(for: documentId)
+        }
     }
 }
 
 public struct DocumentEditorScreen: View {
     @StateObject private var viewModel: DocumentEditorViewModel
-    public let pdfURL: URL?
+    public let documentId: String
 
-    public init(viewModel: DocumentEditorViewModel, pdfURL: URL?) {
+    public init(viewModel: DocumentEditorViewModel, documentId: String) {
         _viewModel = StateObject(wrappedValue: viewModel)
-        self.pdfURL = pdfURL
+        self.documentId = documentId
     }
 
     public var body: some View {
         VStack(spacing: 0) {
             editorToolbar
 
-            if let url = pdfURL {
+            if let url = viewModel.localPDFURL {
                 PDFEditorView(
                     pdfURL: url,
                     currentPage: $viewModel.currentPage,
                     annotations: viewModel.annotations,
+                    selectedTool: viewModel.selectedTool,
                     onFreehandComplete: { points in
                         viewModel.addFreehand(points: points)
                     },
@@ -128,12 +229,18 @@ public struct DocumentEditorScreen: View {
                 ContentUnavailableView(
                     "No PDF Loaded",
                     systemImage: "doc.text",
-                    description: Text("Upload a PDF from the web client to begin.")
+                    description: Text(viewModel.errorMessage ?? "Loading PDF…")
                 )
             }
         }
         .navigationTitle(viewModel.document?.title ?? "Editor")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await viewModel.loadDocument(id: documentId)
+        }
+        .onDisappear {
+            viewModel.disconnect()
+        }
     }
 
     private var editorToolbar: some View {
@@ -169,7 +276,7 @@ public struct DocumentEditorScreen: View {
                     Circle()
                         .fill(syncColor)
                         .frame(width: 8, height: 8)
-                    Text(viewModel.syncState == .connected ? "Synced" : "Offline")
+                    Text(syncLabel)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -185,6 +292,14 @@ public struct DocumentEditorScreen: View {
         case .connected: return .green
         case .connecting: return .yellow
         case .disconnected: return .red
+        }
+    }
+
+    private var syncLabel: String {
+        switch viewModel.syncState {
+        case .connected: return "Synced"
+        case .connecting: return "Connecting"
+        case .disconnected: return "Offline"
         }
     }
 }
@@ -215,11 +330,8 @@ public struct DocumentListScreen: View {
                                     apiClient: viewModel.apiClient,
                                     userId: viewModel.userId
                                 ),
-                                pdfURL: nil
+                                documentId: doc.documentId
                             )
-                            .task {
-                                await viewModel.loadDocumentEditor(doc.documentId)
-                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(doc.title)
@@ -278,10 +390,6 @@ public final class DocumentListViewModel: ObservableObject {
         } catch {
             documents = []
         }
-    }
-
-    public func loadDocumentEditor(_ documentId: String) async {
-        _ = documentId
     }
 }
 

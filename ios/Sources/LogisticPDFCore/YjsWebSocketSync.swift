@@ -6,7 +6,7 @@ public enum SyncConnectionState: Sendable, Equatable {
     case connected
 }
 
-public protocol YjsSyncDelegate: AnyObject, Sendable {
+public protocol YjsSyncDelegate: AnyObject {
     func syncDidReceiveUpdate(_ data: Data) async
     func syncConnectionStateChanged(_ state: SyncConnectionState) async
 }
@@ -58,12 +58,14 @@ public actor YjsWebSocketSync {
         webSocketTask = nil
     }
 
+    /// Sends a raw Yjs update payload wrapped in the shared WS sync envelope.
     public func sendUpdate(_ data: Data) async throws {
         guard let task = webSocketTask else {
             throw SyncError.notConnected
         }
 
-        try await task.send(.data(data))
+        let framed = WsProtocol.encode(type: .syncUpdate, payload: data)
+        try await task.send(.data(framed))
     }
 
     private func buildWebSocketURL() -> URL? {
@@ -86,7 +88,12 @@ public actor YjsWebSocketSync {
 
                 switch message {
                 case .data(let data):
-                    await delegate?.syncDidReceiveUpdate(data)
+                    guard let decoded = WsProtocol.decode(data) else {
+                        continue
+                    }
+                    if decoded.type == .syncUpdate {
+                        await delegate?.syncDidReceiveUpdate(decoded.payload)
+                    }
                 case .string:
                     break
                 @unknown default:
