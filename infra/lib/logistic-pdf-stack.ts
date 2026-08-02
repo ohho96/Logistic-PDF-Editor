@@ -1,19 +1,31 @@
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as cdk from "aws-cdk-lib";
+import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
+import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as ecrAssets from "aws-cdk-lib/aws-ecr-assets";
 import * as ecs from "aws-cdk-lib/aws-ecs";
-import * as ecsPatterns from "aws-cdk-lib/aws-ecs-patterns";
+import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import * as elasticache from "aws-cdk-lib/aws-elasticache";
+import * as iam from "aws-cdk-lib/aws-iam";
+import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
+import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as cognito from "aws-cdk-lib/aws-cognito";
-import * as iam from "aws-cdk-lib/aws-iam";
 import * as sns from "aws-cdk-lib/aws-sns";
-import * as logs from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.join(currentDir, "..", "..");
 
 export class LogisticPdfStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+
+    const desiredCount = Number(this.node.tryGetContext("desiredCount") ?? 1);
+    const webDistPath = path.join(repoRoot, "web", "dist");
 
     const vpc = new ec2.Vpc(this, "Vpc", {
       maxAzs: 2,
@@ -195,134 +207,137 @@ export class LogisticPdfStack extends cdk.Stack {
       containerInsights: true,
     });
 
-    const logGroup = new logs.LogGroup(this, "ServerLogGroup", {
-      logGroupName: "/logistic-pdf/server",
+    const backendLogGroup = new logs.LogGroup(this, "BackendLogGroup", {
+      logGroupName: "/logistic-pdf/backend",
       retention: logs.RetentionDays.ONE_MONTH,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    const fargateService = new ecsPatterns.ApplicationLoadBalancedFargateService(
-      this,
-      "WebSocketService",
-      {
-        cluster,
-        serviceName: "logistic-pdf-ws",
-        desiredCount: 2,
-        taskImageOptions: {
-          image: ecs.ContainerImage.fromRegistry("node:20-alpine"),
-          containerPort: 8080,
-          environment: {
-            NODE_ENV: "production",
-            AWS_REGION: this.region,
-            S3_BUCKET: pdfBucket.bucketName,
-            DYNAMODB_TABLE_PREFIX: "logistic-pdf",
-            COGNITO_USER_POOL_ID: userPool.userPoolId,
-            COGNITO_CLIENT_ID: userPoolClient.userPoolClientId,
-            REDIS_URL: `redis://${redisCluster.attrRedisEndpointAddress}:${redisCluster.attrRedisEndpointPort}`,
-          },
-          logDriver: ecs.LogDrivers.awsLogs({
-            streamPrefix: "ws-server",
-            logGroup,
-          }),
-        },
-        publicLoadBalancer: true,
-        assignPublicIp: false,
-        taskSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-      },
-    );
-
-    fargateService.targetGroup.configureHealthCheck({
-      path: "/health",
-      healthyHttpCodes: "200",
+    const backendImage = new ecrAssets.DockerImageAsset(this, "BackendImage", {
+      directory: path.join(repoRoot, "backend"),
     });
 
-    fargateService.loadBalancer.setAttribute(
-      "idle_timeout.timeout_seconds",
-      "3600",
+    const taskDefinition = new ecs.FargateTaskDefinition(this, "BackendTask", {
+      memoryLimitMiB: 512,
+      cpu: 256,
+    });
+
+    const backendContainer = taskDefinition.addContainer("Backend", {
+      image: ecs.ContainerImage.fromDockerImageAsset(backendImage),
+      logging: ecs.LogDrivers.awsLogs({
+        streamPrefix: "backend",
+        logGroup: backendLogGroup,
+      }),
+      environment: {
+        NODE_ENV: "production",
+        PORT: "3001",
+        WS_PORT: "8080",
+        AWS_REGION: this.region,
+        S3_BUCKET: pdfBucket.bucketName,
+        DYNAMODB_TABLE_PREFIX: "logistic-pdf",
+        COGNITO_USER_POOL_ID: userPool.userPoolId,
+        COGNITO_CLIENT_ID: userPoolClient.userPoolClientId,
+        REDIS_URL: `redis://${redisCluster.attrRedisEndpointAddress}:${redisCluster.attrRedisEndpointPort}`,
+        SNS_TOPIC_ARN: driverNotificationsTopic.topicArn,
+        ALLOW_DEV_AUTH: this.node.tryGetContext("allowDevAuth") === "true" ? "true" : "false",
+      },
+    });
+
+    backendContainer.addPortMappings(
+      { containerPort: 3001 },
+      { containerPort: 8080 },
     );
 
-    pdfBucket.grantReadWrite(fargateService.taskDefinition.taskRole);
-    documentsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
-    versionsTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
-    userRolesTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
-    auditLogTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
-    driversTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
-    driverInvitesTable.grantReadWriteData(fargateService.taskDefinition.taskRole);
+    const backendSecurityGroup = new ec2.SecurityGroup(this, "BackendSecurityGroup", {
+      vpc,
+      description: "Security group for Go backend tasks",
+      allowAllOutbound: true,
+    });
 
-    driverNotificationsTopic.grantPublish(fargateService.taskDefinition.taskRole);
+    const backendService = new ecs.FargateService(this, "BackendService", {
+      cluster,
+      serviceName: "logistic-pdf-backend",
+      taskDefinition,
+      desiredCount,
+      assignPublicIp: false,
+      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      securityGroups: [backendSecurityGroup],
+    });
 
-    userPool.grant(
-      fargateService.taskDefinition.taskRole,
-      "cognito-idp:AdminCreateUser",
-      "cognito-idp:AdminSetUserPassword",
-      "cognito-idp:AdminUpdateUserAttributes",
-      "cognito-idp:ListUsers",
-    );
+    const apiAlb = new elbv2.ApplicationLoadBalancer(this, "ApiLoadBalancer", {
+      vpc,
+      internetFacing: true,
+      loadBalancerName: "logistic-pdf-api",
+    });
+
+    const apiListener = apiAlb.addListener("ApiListener", {
+      port: 80,
+      open: true,
+    });
+
+    apiListener.addTargets("ApiTargets", {
+      port: 3001,
+      protocol: elbv2.ApplicationProtocol.HTTP,
+      targets: [
+        backendService.loadBalancerTarget({
+          containerName: "Backend",
+          containerPort: 3001,
+        }),
+      ],
+      healthCheck: {
+        path: "/health",
+        healthyHttpCodes: "200",
+      },
+    });
+
+    const wsAlb = new elbv2.ApplicationLoadBalancer(this, "WsLoadBalancer", {
+      vpc,
+      internetFacing: true,
+      loadBalancerName: "logistic-pdf-ws",
+    });
+
+    wsAlb.setAttribute("idle_timeout.timeout_seconds", "3600");
+
+    const wsListener = wsAlb.addListener("WsListener", {
+      port: 80,
+      open: true,
+    });
+
+    wsListener.addTargets("WsTargets", {
+      port: 8080,
+      protocol: elbv2.ApplicationProtocol.HTTP,
+      targets: [
+        backendService.loadBalancerTarget({
+          containerName: "Backend",
+          containerPort: 8080,
+        }),
+      ],
+      healthCheck: {
+        path: "/health",
+        healthyHttpCodes: "200",
+      },
+    });
+
+    backendSecurityGroup.connections.allowFrom(apiAlb, ec2.Port.tcp(3001));
+    backendSecurityGroup.connections.allowFrom(wsAlb, ec2.Port.tcp(8080));
 
     redisSecurityGroup.addIngressRule(
-      fargateService.service.connections.securityGroups[0],
+      backendSecurityGroup,
       ec2.Port.tcp(6379),
-      "Allow ECS tasks to connect to Redis",
+      "Allow backend tasks to connect to Redis",
     );
 
-    const apiLogGroup = new logs.LogGroup(this, "ApiLogGroup", {
-      logGroupName: "/logistic-pdf/api",
-      retention: logs.RetentionDays.ONE_MONTH,
-      removalPolicy: cdk.RemovalPolicy.DESTROY,
-    });
-
-    const webBaseUrl = this.node.tryGetContext("webBaseUrl") as string | undefined;
-
-    const apiService = new ecsPatterns.ApplicationLoadBalancedFargateService(
-      this,
-      "ApiService",
-      {
-        cluster,
-        serviceName: "logistic-pdf-api",
-        desiredCount: 2,
-        taskImageOptions: {
-          image: ecs.ContainerImage.fromRegistry("node:20-alpine"),
-          containerPort: 3001,
-          environment: {
-            NODE_ENV: "production",
-            PORT: "3001",
-            AWS_REGION: this.region,
-            S3_BUCKET: pdfBucket.bucketName,
-            DYNAMODB_TABLE_PREFIX: "logistic-pdf",
-            COGNITO_USER_POOL_ID: userPool.userPoolId,
-            COGNITO_CLIENT_ID: userPoolClient.userPoolClientId,
-            WS_URL: `ws://${fargateService.loadBalancer.loadBalancerDnsName}`,
-            SNS_TOPIC_ARN: driverNotificationsTopic.topicArn,
-            WEB_BASE_URL: webBaseUrl ?? `https://${fargateService.loadBalancer.loadBalancerDnsName}`,
-            ALLOW_DEV_AUTH: "false",
-          },
-          logDriver: ecs.LogDrivers.awsLogs({
-            streamPrefix: "api",
-            logGroup: apiLogGroup,
-          }),
-        },
-        publicLoadBalancer: true,
-        assignPublicIp: false,
-        taskSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-      },
-    );
-
-    apiService.targetGroup.configureHealthCheck({
-      path: "/health",
-      healthyHttpCodes: "200",
-    });
-
-    pdfBucket.grantReadWrite(apiService.taskDefinition.taskRole);
-    documentsTable.grantReadWriteData(apiService.taskDefinition.taskRole);
-    versionsTable.grantReadWriteData(apiService.taskDefinition.taskRole);
-    userRolesTable.grantReadWriteData(apiService.taskDefinition.taskRole);
-    auditLogTable.grantReadWriteData(apiService.taskDefinition.taskRole);
-    driversTable.grantReadWriteData(apiService.taskDefinition.taskRole);
-    driverInvitesTable.grantReadWriteData(apiService.taskDefinition.taskRole);
-    driverNotificationsTopic.grantPublish(apiService.taskDefinition.taskRole);
+    pdfBucket.grantReadWrite(taskDefinition.taskRole);
+    documentsTable.grantReadWriteData(taskDefinition.taskRole);
+    versionsTable.grantReadWriteData(taskDefinition.taskRole);
+    userRolesTable.grantReadWriteData(taskDefinition.taskRole);
+    auditLogTable.grantReadWriteData(taskDefinition.taskRole);
+    driversTable.grantReadWriteData(taskDefinition.taskRole);
+    driverInvitesTable.grantReadWriteData(taskDefinition.taskRole);
+    driverNotificationsTopic.grantPublish(taskDefinition.taskRole);
 
     userPool.grant(
-      apiService.taskDefinition.taskRole,
+      taskDefinition.taskRole,
       "cognito-idp:AdminCreateUser",
       "cognito-idp:AdminSetUserPassword",
       "cognito-idp:AdminUpdateUserAttributes",
@@ -332,14 +347,106 @@ export class LogisticPdfStack extends cdk.Stack {
       "cognito-idp:RespondToAuthChallenge",
     );
 
-    new cdk.CfnOutput(this, "LoadBalancerDns", {
-      value: fargateService.loadBalancer.loadBalancerDnsName,
-      description: "WebSocket server ALB DNS",
+    const wsDistribution = new cloudfront.Distribution(this, "WsDistribution", {
+      comment: "Logistic PDF WebSocket (wss)",
+      defaultBehavior: {
+        origin: new origins.LoadBalancerV2Origin(wsAlb, {
+          protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
+        }),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+        cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER,
+      },
+    });
+
+    backendContainer.addEnvironment(
+      "WS_URL",
+      `wss://${wsDistribution.distributionDomainName}`,
+    );
+
+    const webBucket = new s3.Bucket(this, "WebBucket", {
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      autoDeleteObjects: true,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    const webOrigin = origins.S3BucketOrigin.withOriginAccessControl(webBucket);
+
+    const webDistribution = new cloudfront.Distribution(this, "WebDistribution", {
+      comment: "Logistic PDF web app",
+      defaultBehavior: {
+        origin: webOrigin,
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+      },
+      additionalBehaviors: {
+        "/api/*": {
+          origin: new origins.LoadBalancerV2Origin(apiAlb, {
+            protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
+          }),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER,
+        },
+      },
+      defaultRootObject: "index.html",
+      errorResponses: [
+        {
+          httpStatus: 403,
+          responseHttpStatus: 200,
+          responsePagePath: "/index.html",
+          ttl: cdk.Duration.minutes(5),
+        },
+        {
+          httpStatus: 404,
+          responseHttpStatus: 200,
+          responsePagePath: "/index.html",
+          ttl: cdk.Duration.minutes(5),
+        },
+      ],
+    });
+
+    backendContainer.addEnvironment(
+      "WEB_BASE_URL",
+      `https://${webDistribution.distributionDomainName}`,
+    );
+
+    const webDeployment = new s3deploy.BucketDeployment(this, "WebDeployment", {
+      sources: [
+        s3deploy.Source.asset(webDistPath),
+        s3deploy.Source.jsonData("config.json", {
+          wsUrl: `wss://${wsDistribution.distributionDomainName}`,
+          apiUrl: "/api",
+        }),
+      ],
+      destinationBucket: webBucket,
+      distribution: webDistribution,
+      distributionPaths: ["/*", "/config.json"],
+    });
+
+    webDeployment.node.addDependency(wsDistribution);
+
+    new cdk.CfnOutput(this, "WebUrl", {
+      value: `https://${webDistribution.distributionDomainName}`,
+      description: "Staging web app (CloudFront)",
+    });
+
+    new cdk.CfnOutput(this, "WebSocketUrl", {
+      value: `wss://${wsDistribution.distributionDomainName}`,
+      description: "WebSocket URL for browser clients",
     });
 
     new cdk.CfnOutput(this, "ApiLoadBalancerDns", {
-      value: apiService.loadBalancer.loadBalancerDnsName,
-      description: "REST API ALB DNS",
+      value: apiAlb.loadBalancerDnsName,
+      description: "REST API ALB DNS (also proxied at /api on WebUrl)",
+    });
+
+    new cdk.CfnOutput(this, "WsLoadBalancerDns", {
+      value: wsAlb.loadBalancerDnsName,
+      description: "WebSocket ALB DNS (use WebSocketUrl wss via CloudFront)",
     });
 
     new cdk.CfnOutput(this, "UserPoolId", {

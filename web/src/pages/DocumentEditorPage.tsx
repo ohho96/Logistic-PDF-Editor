@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Annotation, UserRole } from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
+import { getWsUrl } from "../lib/runtime-config";
 import { YjsSyncProvider } from "../lib/yjs-provider";
 import { loadPdfDocument, extractFormFields, type PdfFormField } from "../lib/pdf-loader";
 import { useYMap } from "../hooks/useYMap";
@@ -215,7 +216,7 @@ function EditorContent({
 
     const init = async () => {
       const wsInfo = await api.getWsToken(documentId);
-      const wsUrl = import.meta.env.VITE_WS_URL ?? wsInfo.wsUrl;
+      const wsUrl = getWsUrl(wsInfo.wsUrl);
 
       syncProvider = new YjsSyncProvider({
         documentId,

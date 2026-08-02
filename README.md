@@ -86,16 +86,21 @@ WEB_BASE_URL=https://app.example.com
 
 Deploy CDK stack to provision Cognito (phone + SMS_OTP), SNS topic, Drivers table, and DriverInvites table.
 
-## AWS Deployment
+## AWS Deployment (staging)
+
+See **[docs/STAGING.md](docs/STAGING.md)** for the full checklist.
 
 ```bash
-cd infra
-pnpm install
-pnpm cdk bootstrap
-pnpm cdk deploy
+# One-time
+cd infra && pnpm install && pnpm cdk bootstrap
+
+# Deploy staging (builds web + Go backend Docker image)
+./infra/scripts/deploy-staging.sh
 ```
 
-Configure environment variables from CDK outputs — see `backend/.env.example`.
+Outputs include **WebUrl** (CloudFront), **WebSocketUrl** (wss), Cognito pool IDs, and S3 bucket name.
+
+For production, redeploy with `-c allowDevAuth=false` after dispatcher Cognito login is implemented.
 
 ## Testing
 
