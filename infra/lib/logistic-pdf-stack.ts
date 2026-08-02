@@ -110,23 +110,28 @@ export class LogisticPdfStack extends cdk.Stack {
       displayName: "Logistic PDF Driver Notifications",
     });
 
+    const cognitoSmsExternalId = "logistic-pdf-cognito-sms";
+
     const cognitoSmsRole = new iam.Role(this, "CognitoSmsRole", {
-      roleName: "logistic-pdf-cognito-sms",
       assumedBy: new iam.ServicePrincipal("cognito-idp.amazonaws.com", {
         conditions: {
           StringEquals: {
-            "sts:ExternalId": "logistic-pdf-cognito-sms",
+            "sts:ExternalId": cognitoSmsExternalId,
           },
         },
       }),
+      inlinePolicies: {
+        CognitoSmsPublish: new iam.PolicyDocument({
+          statements: [
+            new iam.PolicyStatement({
+              sid: "CognitoSmsPublish",
+              actions: ["sns:Publish"],
+              resources: ["*"],
+            }),
+          ],
+        }),
+      },
     });
-
-    cognitoSmsRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ["sns:Publish"],
-        resources: ["*"],
-      }),
-    );
 
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: "logistic-pdf-users",
@@ -149,8 +154,10 @@ export class LogisticPdfStack extends cdk.Stack {
       },
       accountRecovery: cognito.AccountRecovery.PHONE_WITHOUT_MFA_AND_EMAIL,
       smsRole: cognitoSmsRole,
-      smsRoleExternalId: "logistic-pdf-cognito-sms",
+      smsRoleExternalId: cognitoSmsExternalId,
     });
+
+    userPool.node.addDependency(cognitoSmsRole);
 
     const userPoolClient = userPool.addClient("WebClient", {
       authFlows: {
@@ -215,6 +222,7 @@ export class LogisticPdfStack extends cdk.Stack {
 
     const backendImage = new ecrAssets.DockerImageAsset(this, "BackendImage", {
       directory: path.join(repoRoot, "backend"),
+      platform: ecrAssets.Platform.LINUX_AMD64,
     });
 
     const taskDefinition = new ecs.FargateTaskDefinition(this, "BackendTask", {
