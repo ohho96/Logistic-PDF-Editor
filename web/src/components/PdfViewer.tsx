@@ -24,6 +24,7 @@ interface PdfViewerProps {
   onHighlight: (rect: { x: number; y: number; width: number; height: number }) => void;
   onStamp: (rect: { x: number; y: number; width: number; height: number }) => void;
   onSignature: (rect: { x: number; y: number; width: number; height: number }) => void;
+  onPlaceDriverSignature?: (rect: { x: number; y: number; width: number; height: number }) => void;
   freehandPoints: { x: number; y: number }[];
   onStartFreehand: (point: { x: number; y: number }) => void;
   onContinueFreehand: (point: { x: number; y: number }) => void;
@@ -50,6 +51,7 @@ export function PdfViewer({
   onHighlight,
   onStamp,
   onSignature,
+  onPlaceDriverSignature,
 }: PdfViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
@@ -93,7 +95,12 @@ export function PdfViewer({
       return;
     }
 
-    if (activeTool === "highlight" || activeTool === "stamp" || activeTool === "signature") {
+    if (
+      activeTool === "highlight" ||
+      activeTool === "stamp" ||
+      activeTool === "signature" ||
+      activeTool === "placeDriverSignature"
+    ) {
       setDragStart(coords);
     }
   };
@@ -146,6 +153,9 @@ export function PdfViewer({
         break;
       case "signature":
         onSignature(rect);
+        break;
+      case "placeDriverSignature":
+        onPlaceDriverSignature?.(rect);
         break;
     }
 

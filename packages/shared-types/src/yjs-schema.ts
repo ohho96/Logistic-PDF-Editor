@@ -77,6 +77,22 @@ export function removeAnnotation(
   }, origin);
 }
 
+export function updateAnnotation(
+  handles: YjsDocumentHandles,
+  annotationId: string,
+  updater: (annotation: Annotation) => Annotation,
+  origin?: unknown,
+): void {
+  const existing = handles.annotations.get(annotationId);
+  if (!existing) {
+    return;
+  }
+
+  handles.doc.transact(() => {
+    handles.annotations.set(annotationId, updater(existing));
+  }, origin);
+}
+
 export function setFormFieldValue(
   handles: YjsDocumentHandles,
   field: FormFieldValue,

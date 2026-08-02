@@ -1,10 +1,12 @@
 import { useEffect, useState, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import type { Annotation, UserRole } from "@logistic-pdf/shared-types";
+import type { Annotation, DriverProfile, UserRole } from "@logistic-pdf/shared-types";
+import { updateAnnotation } from "@logistic-pdf/shared-types";
 import { useAuth } from "../context/AuthContext";
 import { createApiClient } from "../lib/api-client";
 import { getWsUrl } from "../lib/runtime-config";
+import { urlToDataUrl } from "../lib/image-utils";
 import { YjsSyncProvider } from "../lib/yjs-provider";
 import { loadPdfDocument, extractFormFields, type PdfFormField } from "../lib/pdf-loader";
 import { useYMap } from "../hooks/useYMap";
@@ -14,6 +16,8 @@ import { Toolbar } from "../components/Toolbar";
 import { DriverToolbar } from "../components/DriverToolbar";
 import { PdfViewer } from "../components/PdfViewer";
 import { SignaturePadModal } from "../components/SignaturePadModal";
+import { DriverSavedSignatureBanner } from "../components/DriverSavedSignatureBanner";
+import { DriverConfirmSignaturesModal } from "../components/DriverConfirmSignaturesModal";
 
 function defaultSignatureRect(
   pageWidth: number,
@@ -35,6 +39,9 @@ function SyncedEditor({
   role,
   syncStatus,
   isDriverMode,
+  documentId,
+  token,
+  phoneNumber,
 }: {
   provider: YjsSyncProvider;
   pdf: Awaited<ReturnType<typeof loadPdfDocument>> | null;
@@ -43,7 +50,11 @@ function SyncedEditor({
   role: UserRole;
   syncStatus: "connecting" | "connected" | "disconnected";
   isDriverMode: boolean;
+  documentId: string;
+  token: string;
+  phoneNumber?: string;
 }) {
+  const api = createApiClient(token);
   const isMobile = useIsMobile();
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(isMobile ? 1 : 1.5);
@@ -54,6 +65,25 @@ function SyncedEditor({
     width: number;
     height: number;
   } | null>(null);
+  const [selectedDriverPhone, setSelectedDriverPhone] = useState("");
+  const [applyingSavedSignature, setApplyingSavedSignature] = useState(false);
+  const [confirmDismissed, setConfirmDismissed] = useState(false);
+  const [placementError, setPlacementError] = useState<string | null>(null);
+
+  const { data: driverProfile } = useQuery({
+    queryKey: ["driver-me", token],
+    queryFn: () => api.getDriverMe(),
+    enabled: isDriverMode && Boolean(token),
+  });
+
+  const { data: driverProfiles = [] } = useQuery({
+    queryKey: ["driver-profiles", token],
+    queryFn: async () => {
+      const list = await api.listDrivers();
+      return Promise.all(list.items.map((driver) => api.getDriver(driver.phoneNumber)));
+    },
+    enabled: role === "dispatcher" && !isDriverMode && Boolean(token),
+  });
 
   const annotationEntries = useYMap(provider.handles.annotations);
   const formValueEntries = useYMap(provider.handles.formFields);
@@ -63,12 +93,26 @@ function SyncedEditor({
     [annotationEntries],
   );
 
+  const pendingConfirmations = useMemo(
+    () =>
+      annotations.filter(
+        (annotation) =>
+          annotation.payload.kind === "signature" &&
+          annotation.payload.pendingDriverConfirmation &&
+          !annotation.payload.confirmedAt &&
+          annotation.payload.driverPhoneNumber === phoneNumber,
+      ),
+    [annotations, phoneNumber],
+  );
+
   const tools = useAnnotationTools({
     provider,
     userId,
     role,
     currentPage,
   });
+
+  const signerDisplayName = driverProfile?.name ?? userId;
 
   const openSignaturePad = (): void => {
     if (pdf) {
@@ -85,9 +129,29 @@ function SyncedEditor({
 
   const handleSignatureFromPad = (imageDataUrl: string): void => {
     const rect = pendingSignatureRect ?? { x: 50, y: 500, width: 200, height: 60 };
-    tools.handleSignature(rect, imageDataUrl);
+    tools.handleSignature(rect, imageDataUrl, { signerName: signerDisplayName });
     setSignaturePadOpen(false);
     setPendingSignatureRect(null);
+  };
+
+  const handleApplySavedSignature = async (): Promise<void> => {
+    if (!driverProfile?.signatureUrl || !pdf) {
+      return;
+    }
+
+    setApplyingSavedSignature(true);
+    try {
+      const imageDataUrl = await urlToDataUrl(driverProfile.signatureUrl);
+      const page = await pdf.getPage(currentPage);
+      const viewport = page.getViewport({ scale: 1 });
+      const rect = defaultSignatureRect(viewport.width, viewport.height);
+      tools.handleSignature(rect, imageDataUrl, {
+        signerName: driverProfile.name,
+        driverPhoneNumber: driverProfile.phoneNumber,
+      });
+    } finally {
+      setApplyingSavedSignature(false);
+    }
   };
 
   const handleSignatureOnCanvas = (rect: {
@@ -104,7 +168,69 @@ function SyncedEditor({
     openSignaturePad();
   };
 
+  const handlePlaceDriverSignature = async (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): Promise<void> => {
+    setPlacementError(null);
+
+    if (!selectedDriverPhone) {
+      setPlacementError("Select a driver with a saved signature first.");
+      return;
+    }
+
+    const driver = driverProfiles.find((item) => item.phoneNumber === selectedDriverPhone);
+    if (!driver?.signatureUrl) {
+      setPlacementError("Selected driver has no saved signature.");
+      return;
+    }
+
+    try {
+      const imageDataUrl = await urlToDataUrl(driver.signatureUrl);
+      const annotation = tools.handlePlaceDriverSignature(
+        rect,
+        imageDataUrl,
+        driver.phoneNumber,
+        driver.name,
+      );
+      if (annotation) {
+        await api.logDriverSignaturePlaced(documentId, driver.phoneNumber, annotation.id);
+      }
+    } catch (err) {
+      setPlacementError(err instanceof Error ? err.message : "Failed to place signature");
+    }
+  };
+
+  const handleConfirmSignatures = (annotationIds: string[]): void => {
+    for (const annotationId of annotationIds) {
+      updateAnnotation(
+        provider.handles,
+        annotationId,
+        (annotation) => {
+          if (annotation.payload.kind !== "signature") {
+            return annotation;
+          }
+          return {
+            ...annotation,
+            payload: {
+              ...annotation.payload,
+              pendingDriverConfirmation: false,
+              confirmedAt: new Date().toISOString(),
+              confirmedBy: userId,
+            },
+          };
+        },
+        userId,
+      );
+    }
+    setConfirmDismissed(true);
+  };
+
   const showDriverToolbar = isDriverMode || (isMobile && role === "terminal");
+  const showConfirmModal =
+    isDriverMode && pendingConfirmations.length > 0 && !confirmDismissed;
 
   return (
     <>
@@ -135,7 +261,29 @@ function SyncedEditor({
           currentPage={currentPage}
           totalPages={pdf?.numPages ?? 1}
           onPageChange={setCurrentPage}
+          drivers={driverProfiles.map((driver: DriverProfile) => ({
+            phoneNumber: driver.phoneNumber,
+            name: driver.name,
+            signatureUrl: driver.signatureUrl,
+          }))}
+          selectedDriverPhone={selectedDriverPhone}
+          onDriverChange={setSelectedDriverPhone}
         />
+      )}
+
+      {isDriverMode && driverProfile?.signatureUrl && (
+        <DriverSavedSignatureBanner
+          driverName={driverProfile.name}
+          onApply={() => void handleApplySavedSignature()}
+          onDrawNew={openSignaturePad}
+          applying={applyingSavedSignature}
+        />
+      )}
+
+      {placementError && (
+        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+          {placementError}
+        </div>
       )}
 
       <div
@@ -159,6 +307,7 @@ function SyncedEditor({
             onHighlight={tools.handleHighlight}
             onStamp={tools.handleStamp}
             onSignature={handleSignatureOnCanvas}
+            onPlaceDriverSignature={(rect) => void handlePlaceDriverSignature(rect)}
             freehandPoints={tools.freehandPoints}
             onStartFreehand={tools.startFreehand}
             onContinueFreehand={tools.continueFreehand}
@@ -178,13 +327,21 @@ function SyncedEditor({
 
       <SignaturePadModal
         open={signaturePadOpen}
-        signerName={userId}
+        signerName={signerDisplayName}
         onConfirm={handleSignatureFromPad}
         onCancel={() => {
           setSignaturePadOpen(false);
           setPendingSignatureRect(null);
         }}
       />
+
+      {showConfirmModal && (
+        <DriverConfirmSignaturesModal
+          annotations={pendingConfirmations}
+          onConfirm={handleConfirmSignatures}
+          onDismiss={() => setConfirmDismissed(true)}
+        />
+      )}
     </>
   );
 }
@@ -196,6 +353,7 @@ function EditorContent({
   userId,
   effectiveRole,
   isDriverMode,
+  phoneNumber,
 }: {
   documentId: string;
   document: NonNullable<Awaited<ReturnType<ReturnType<typeof createApiClient>["getDocument"]>>>;
@@ -203,6 +361,7 @@ function EditorContent({
   userId: string;
   effectiveRole: UserRole;
   isDriverMode: boolean;
+  phoneNumber?: string;
 }) {
   const api = createApiClient(token);
   const [provider, setProvider] = useState<YjsSyncProvider | null>(null);
@@ -278,6 +437,9 @@ function EditorContent({
       role={effectiveRole}
       syncStatus={syncStatus}
       isDriverMode={isDriverMode}
+      documentId={documentId}
+      token={token}
+      phoneNumber={phoneNumber}
     />
   );
 }
@@ -342,6 +504,7 @@ export function DocumentEditorPage() {
         userId={userId}
         effectiveRole={effectiveRole}
         isDriverMode={isDriverMode}
+        phoneNumber={phoneNumber}
       />
     </div>
   );

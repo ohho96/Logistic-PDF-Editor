@@ -39,7 +39,7 @@ func NewRouter(deps Deps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"*"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: false,
 		MaxAge:           300,
@@ -93,9 +93,15 @@ func NewRouter(deps Deps) http.Handler {
 		api.Get("/documents/{id}/audit", deps.handleGetAudit)
 		api.Post("/documents/{id}/snapshots/restore", deps.handleRestoreSnapshot)
 		api.Post("/documents/{id}/invite-driver", deps.handleInviteDriver)
+		api.Post("/documents/{id}/driver-signature-placed", deps.handlePlaceDriverSignatureAudit)
 		api.Get("/ws-token", deps.handleWSToken)
 		api.Post("/drivers", deps.handleRegisterDriver)
 		api.Get("/drivers", deps.handleListDrivers)
+		api.Get("/drivers/me", deps.handleGetDriverMe)
+		api.Get("/drivers/{phoneNumber}", deps.handleGetDriver)
+		api.Patch("/drivers/{phoneNumber}", deps.handlePatchDriver)
+		api.Put("/drivers/{phoneNumber}/signature", deps.handlePutDriverSignature)
+		api.Delete("/drivers/{phoneNumber}/signature", deps.handleDeleteDriverSignature)
 
 		if deps.Cfg.IsDevelopment {
 			api.Put("/dev-upload/*", deps.handleDevUpload)
@@ -347,6 +353,7 @@ func (d Deps) handleRegisterDriver(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		PhoneNumber string `json:"phoneNumber"`
 		Name        string `json:"name"`
+		Initials    string `json:"initials"`
 	}
 	if err := decodeJSON(req, &body); err != nil || body.PhoneNumber == "" || body.Name == "" {
 		writeError(w, http.StatusBadRequest, "phoneNumber and name are required", "VALIDATION_ERROR")
@@ -371,7 +378,7 @@ func (d Deps) handleRegisterDriver(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	driver, err := d.Drivers.RegisterDriver(req.Context(), phoneNumber, body.Name, d.claims(req).UserID, &cognitoUserID)
+	driver, err := d.Drivers.RegisterDriver(req.Context(), phoneNumber, body.Name, body.Initials, d.claims(req).UserID, &cognitoUserID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), "REGISTRATION_FAILED")
 		return
@@ -382,6 +389,7 @@ func (d Deps) handleRegisterDriver(w http.ResponseWriter, req *http.Request) {
 		"phoneNumber": driver.PhoneNumber,
 		"userId":      driver.UserID,
 		"name":        driver.Name,
+		"initials":    driver.Initials,
 	})
 }
 
@@ -599,7 +607,7 @@ func (d Deps) handleDevDownload(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusNotFound, "File not found", "NOT_FOUND")
 		return
 	}
-	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Type", d.S3.ContentTypeForKey(s3Key))
 	_, _ = w.Write(data)
 }
 

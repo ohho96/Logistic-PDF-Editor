@@ -4,7 +4,14 @@ import { ROLE_PERMISSIONS, STAMP_LABELS } from "@logistic-pdf/shared-types";
 import { addAnnotation } from "@logistic-pdf/shared-types";
 import type { YjsSyncProvider } from "../lib/yjs-provider";
 
-export type Tool = "select" | "highlight" | "stamp" | "freehand" | "signature";
+export type Tool = "select" | "highlight" | "stamp" | "freehand" | "signature" | "placeDriverSignature";
+
+interface SignatureOptions {
+  signerName?: string;
+  driverPhoneNumber?: string;
+  placedByDispatcher?: boolean;
+  pendingDriverConfirmation?: boolean;
+}
 
 interface UseAnnotationToolsOptions {
   provider: YjsSyncProvider | null;
@@ -109,9 +116,13 @@ export function useAnnotationTools({
   }, [isDrawing, freehandPoints, createAnnotation, currentPage]);
 
   const handleSignature = useCallback(
-    (rect: { x: number; y: number; width: number; height: number }, imageDataUrl: string) => {
+    (
+      rect: { x: number; y: number; width: number; height: number },
+      imageDataUrl: string,
+      options: SignatureOptions = {},
+    ) => {
       if (!provider || !permissions.canFillForms) {
-        return;
+        return null;
       }
 
       const annotation: Annotation = {
@@ -124,13 +135,34 @@ export function useAnnotationTools({
           kind: "signature",
           rect,
           imageDataUrl,
-          signerName: userId,
+          signerName: options.signerName ?? userId,
+          driverPhoneNumber: options.driverPhoneNumber,
+          placedByDispatcher: options.placedByDispatcher,
+          pendingDriverConfirmation: options.pendingDriverConfirmation,
         },
       };
 
       addAnnotation(provider.handles, annotation, userId);
+      return annotation;
     },
     [provider, userId, permissions.canFillForms, currentPage],
+  );
+
+  const handlePlaceDriverSignature = useCallback(
+    (
+      rect: { x: number; y: number; width: number; height: number },
+      imageDataUrl: string,
+      driverPhoneNumber: string,
+      driverName: string,
+    ) => {
+      return handleSignature(rect, imageDataUrl, {
+        signerName: driverName,
+        driverPhoneNumber,
+        placedByDispatcher: true,
+        pendingDriverConfirmation: true,
+      });
+    },
+    [handleSignature],
   );
 
   return {
@@ -147,6 +179,7 @@ export function useAnnotationTools({
     continueFreehand,
     endFreehand,
     handleSignature,
+    handlePlaceDriverSignature,
     stampLabels: STAMP_LABELS,
   };
 }

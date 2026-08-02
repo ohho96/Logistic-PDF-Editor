@@ -57,6 +57,14 @@ export function DocumentListPage() {
           <p className="text-sm text-gray-500 capitalize">{role}</p>
         </div>
         <div className="flex gap-2">
+          {role === "dispatcher" && (
+            <Link
+              to="/drivers"
+              className="rounded border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+            >
+              Drivers
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => createMutation.mutate(`BOL-${Date.now()}`)}

@@ -15,6 +15,9 @@ interface ToolbarProps {
   currentPage: number;
   totalPages: number;
   onPageChange: (page: number) => void;
+  drivers?: { phoneNumber: string; name: string; signatureUrl?: string }[];
+  selectedDriverPhone?: string;
+  onDriverChange?: (phoneNumber: string) => void;
 }
 
 export function Toolbar({
@@ -30,6 +33,9 @@ export function Toolbar({
   currentPage,
   totalPages,
   onPageChange,
+  drivers = [],
+  selectedDriverPhone = "",
+  onDriverChange,
 }: ToolbarProps) {
   const permissions = ROLE_PERMISSIONS[role];
 
@@ -39,6 +45,11 @@ export function Toolbar({
     { id: "stamp", label: "Stamp", enabled: permissions.canAnnotate },
     { id: "freehand", label: "Draw", enabled: permissions.canAnnotate },
     { id: "signature", label: "Sign", enabled: permissions.canFillForms },
+    {
+      id: "placeDriverSignature",
+      label: "Place driver sig",
+      enabled: permissions.canFillForms && role === "dispatcher",
+    },
   ];
 
   const statusColor =
@@ -79,6 +90,23 @@ export function Toolbar({
               {label}
             </option>
           ))}
+        </select>
+      )}
+
+      {activeTool === "placeDriverSignature" && role === "dispatcher" && (
+        <select
+          value={selectedDriverPhone}
+          onChange={(e) => onDriverChange?.(e.target.value)}
+          className="max-w-[180px] rounded border border-gray-300 px-2 py-1 text-sm"
+        >
+          <option value="">Select driver...</option>
+          {drivers
+            .filter((driver) => Boolean(driver.signatureUrl))
+            .map((driver) => (
+              <option key={driver.phoneNumber} value={driver.phoneNumber}>
+                {driver.name}
+              </option>
+            ))}
         </select>
       )}
 

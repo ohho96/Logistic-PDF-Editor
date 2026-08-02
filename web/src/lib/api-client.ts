@@ -109,14 +109,14 @@ export function createApiClient(token: string) {
       );
     },
 
-    registerDriver: (phoneNumber: string, name: string) =>
+    registerDriver: (phoneNumber: string, name: string, initials?: string) =>
       request<import("@logistic-pdf/shared-types").RegisterDriverResponse>(
         "/drivers",
         {
           token,
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phoneNumber, name }),
+          body: JSON.stringify({ phoneNumber, name, initials }),
         },
       ),
 
@@ -124,6 +124,62 @@ export function createApiClient(token: string) {
       request<{ items: import("@logistic-pdf/shared-types").DriverRecord[] }>(
         "/drivers",
         { token },
+      ),
+
+    getDriverMe: () =>
+      request<import("@logistic-pdf/shared-types").DriverProfile>(
+        "/drivers/me",
+        { token },
+      ),
+
+    getDriver: (phoneNumber: string) =>
+      request<import("@logistic-pdf/shared-types").DriverProfile>(
+        `/drivers/${encodeURIComponent(phoneNumber)}`,
+        { token },
+      ),
+
+    updateDriver: (
+      phoneNumber: string,
+      data: import("@logistic-pdf/shared-types").UpdateDriverRequest,
+    ) =>
+      request<import("@logistic-pdf/shared-types").DriverProfile>(
+        `/drivers/${encodeURIComponent(phoneNumber)}`,
+        {
+          token,
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+      ),
+
+    uploadDriverSignature: (phoneNumber: string, file: Blob) => {
+      const formData = new FormData();
+      formData.append("file", file, "signature.png");
+      return request<import("@logistic-pdf/shared-types").DriverProfile>(
+        `/drivers/${encodeURIComponent(phoneNumber)}/signature`,
+        { token, method: "PUT", body: formData },
+      );
+    },
+
+    deleteDriverSignature: (phoneNumber: string) =>
+      request<import("@logistic-pdf/shared-types").DriverProfile>(
+        `/drivers/${encodeURIComponent(phoneNumber)}/signature`,
+        { token, method: "DELETE" },
+      ),
+
+    logDriverSignaturePlaced: (
+      documentId: string,
+      driverPhoneNumber: string,
+      annotationId: string,
+    ) =>
+      request<{ success: boolean }>(
+        `/documents/${documentId}/driver-signature-placed`,
+        {
+          token,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ driverPhoneNumber, annotationId }),
+        },
       ),
 
     inviteDriver: (documentId: string, phoneNumber: string) =>

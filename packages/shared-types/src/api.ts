@@ -70,7 +70,10 @@ export type AuditAction =
   | "signature.applied"
   | "snapshot.restored"
   | "driver.invited"
-  | "driver.registered";
+  | "driver.registered"
+  | "driver.profile_updated"
+  | "driver.signature_updated"
+  | "signature.placed_by_dispatcher";
 
 export interface WsTokenResponse {
   token: string;
@@ -111,13 +114,32 @@ export interface DriverRecord {
   phoneNumber: string;
   userId: string;
   name: string;
+  initials?: string;
+  signatureS3Key?: string;
+  signatureUpdatedAt?: string;
+  signatureUpdatedBy?: string;
   createdAt: string;
   createdBy: string;
+}
+
+export interface DriverProfile extends DriverRecord {
+  signatureUrl?: string;
 }
 
 export interface RegisterDriverRequest {
   phoneNumber: string;
   name: string;
+  initials?: string;
+}
+
+export interface UpdateDriverRequest {
+  name?: string;
+  initials?: string;
+}
+
+export interface PlaceDriverSignatureRequest {
+  driverPhoneNumber: string;
+  annotationId: string;
 }
 
 export interface RegisterDriverResponse {

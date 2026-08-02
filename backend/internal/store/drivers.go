@@ -42,14 +42,14 @@ func NewDriversStore(cfg *config.Config) (*DriversStore, error) {
 	return s, nil
 }
 
-func (s *DriversStore) RegisterDriver(ctx context.Context, phoneInput, name, createdBy string, cognitoUserID *string) (domain.DriverRecord, error) {
+func (s *DriversStore) RegisterDriver(ctx context.Context, phoneInput, name, initials, createdBy string, cognitoUserID *string) (domain.DriverRecord, error) {
 	phoneNumber, err := phone.NormalizePhoneNumber(phoneInput)
 	if err != nil {
 		return domain.DriverRecord{}, err
 	}
 
 	if s.cfg.UseDevStore() {
-		return s.dev.registerDriver(phoneNumber, name, createdBy, cognitoUserID), nil
+		return s.dev.registerDriver(phoneNumber, name, initials, createdBy, cognitoUserID), nil
 	}
 
 	userID := uuid.NewString()
@@ -61,6 +61,7 @@ func (s *DriversStore) RegisterDriver(ctx context.Context, phoneInput, name, cre
 		PhoneNumber: phoneNumber,
 		UserID:      userID,
 		Name:        name,
+		Initials:    initials,
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		CreatedBy:   createdBy,
 	}
@@ -110,6 +111,152 @@ func (s *DriversStore) GetDriverByPhone(ctx context.Context, phoneInput string) 
 	}
 
 	return &record, nil
+}
+
+func (s *DriversStore) GetDriverByUserID(ctx context.Context, userID string) (*domain.DriverRecord, error) {
+	if userID == "" {
+		return nil, nil
+	}
+
+	if s.cfg.UseDevStore() {
+		return s.dev.getDriverByUserID(userID), nil
+	}
+
+	out, err := s.ddb.Scan(ctx, &dynamodb.ScanInput{
+		TableName:        aws.String(tableName(s.cfg, "Drivers")),
+		FilterExpression: aws.String("userId = :userId"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":userId": &types.AttributeValueMemberS{Value: userID},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan driver by user id: %w", err)
+	}
+	if len(out.Items) == 0 {
+		return nil, nil
+	}
+
+	var record domain.DriverRecord
+	if err := attributevalue.UnmarshalMap(out.Items[0], &record); err != nil {
+		return nil, fmt.Errorf("unmarshal driver: %w", err)
+	}
+
+	return &record, nil
+}
+
+func (s *DriversStore) UpdateDriverProfile(ctx context.Context, phoneInput string, name, initials *string) (*domain.DriverRecord, error) {
+	phoneNumber, err := phone.NormalizePhoneNumber(phoneInput)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.cfg.UseDevStore() {
+		return s.dev.updateDriverProfile(phoneNumber, name, initials)
+	}
+
+	existing, err := s.GetDriverByPhone(ctx, phoneNumber)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, nil
+	}
+
+	if name != nil {
+		existing.Name = *name
+	}
+	if initials != nil {
+		existing.Initials = *initials
+	}
+
+	item, err := attributevalue.MarshalMap(existing)
+	if err != nil {
+		return nil, fmt.Errorf("marshal driver: %w", err)
+	}
+
+	if _, err = s.ddb.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: aws.String(tableName(s.cfg, "Drivers")),
+		Item:      item,
+	}); err != nil {
+		return nil, fmt.Errorf("put driver: %w", err)
+	}
+
+	return existing, nil
+}
+
+func (s *DriversStore) UpdateDriverSignature(ctx context.Context, phoneInput, s3Key, updatedBy string) (*domain.DriverRecord, error) {
+	phoneNumber, err := phone.NormalizePhoneNumber(phoneInput)
+	if err != nil {
+		return nil, err
+	}
+
+	updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
+
+	if s.cfg.UseDevStore() {
+		return s.dev.updateDriverSignature(phoneNumber, s3Key, updatedAt, updatedBy)
+	}
+
+	existing, err := s.GetDriverByPhone(ctx, phoneNumber)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, nil
+	}
+
+	if _, err = s.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(tableName(s.cfg, "Drivers")),
+		Key: map[string]types.AttributeValue{
+			"phoneNumber": &types.AttributeValueMemberS{Value: phoneNumber},
+		},
+		UpdateExpression: aws.String("SET signatureS3Key = :key, signatureUpdatedAt = :at, signatureUpdatedBy = :by"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":key": &types.AttributeValueMemberS{Value: s3Key},
+			":at":  &types.AttributeValueMemberS{Value: updatedAt},
+			":by":  &types.AttributeValueMemberS{Value: updatedBy},
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("update driver signature: %w", err)
+	}
+
+	existing.SignatureS3Key = s3Key
+	existing.SignatureUpdatedAt = updatedAt
+	existing.SignatureUpdatedBy = updatedBy
+	return existing, nil
+}
+
+func (s *DriversStore) ClearDriverSignature(ctx context.Context, phoneInput string) (*domain.DriverRecord, error) {
+	phoneNumber, err := phone.NormalizePhoneNumber(phoneInput)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.cfg.UseDevStore() {
+		return s.dev.clearDriverSignature(phoneNumber)
+	}
+
+	existing, err := s.GetDriverByPhone(ctx, phoneNumber)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, nil
+	}
+
+	if _, err = s.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: aws.String(tableName(s.cfg, "Drivers")),
+		Key: map[string]types.AttributeValue{
+			"phoneNumber": &types.AttributeValueMemberS{Value: phoneNumber},
+		},
+		UpdateExpression: aws.String("REMOVE signatureS3Key, signatureUpdatedAt, signatureUpdatedBy"),
+	}); err != nil {
+		return nil, fmt.Errorf("clear driver signature: %w", err)
+	}
+
+	existing.SignatureS3Key = ""
+	existing.SignatureUpdatedAt = ""
+	existing.SignatureUpdatedBy = ""
+	return existing, nil
 }
 
 func (s *DriversStore) UpdateDriverUserID(ctx context.Context, phoneNumber, userID string) error {
@@ -162,10 +309,10 @@ func (s *DriversStore) SeedDevDriver(phoneNumber, name, userID string) {
 	if !s.cfg.UseDevStore() {
 		return
 	}
-	s.dev.registerDriver(phoneNumber, name, "system", &userID)
+	s.dev.registerDriver(phoneNumber, name, "", "system", &userID)
 }
 
-func (d *devDriversStore) registerDriver(phoneNumber, name, createdBy string, userID *string) domain.DriverRecord {
+func (d *devDriversStore) registerDriver(phoneNumber, name, initials, createdBy string, userID *string) domain.DriverRecord {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -178,6 +325,7 @@ func (d *devDriversStore) registerDriver(phoneNumber, name, createdBy string, us
 		PhoneNumber: phoneNumber,
 		UserID:      uid,
 		Name:        name,
+		Initials:    initials,
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		CreatedBy:   createdBy,
 	}
@@ -195,6 +343,70 @@ func (d *devDriversStore) getDriver(phoneNumber string) *domain.DriverRecord {
 	}
 	copy := record
 	return &copy
+}
+
+func (d *devDriversStore) getDriverByUserID(userID string) *domain.DriverRecord {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	for _, record := range d.drivers {
+		if record.UserID == userID {
+			copy := record
+			return &copy
+		}
+	}
+	return nil
+}
+
+func (d *devDriversStore) updateDriverProfile(phoneNumber string, name, initials *string) (*domain.DriverRecord, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	driver, ok := d.drivers[phoneNumber]
+	if !ok {
+		return nil, nil
+	}
+	if name != nil {
+		driver.Name = *name
+	}
+	if initials != nil {
+		driver.Initials = *initials
+	}
+	d.drivers[phoneNumber] = driver
+	copy := driver
+	return &copy, nil
+}
+
+func (d *devDriversStore) updateDriverSignature(phoneNumber, s3Key, updatedAt, updatedBy string) (*domain.DriverRecord, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	driver, ok := d.drivers[phoneNumber]
+	if !ok {
+		return nil, nil
+	}
+	driver.SignatureS3Key = s3Key
+	driver.SignatureUpdatedAt = updatedAt
+	driver.SignatureUpdatedBy = updatedBy
+	d.drivers[phoneNumber] = driver
+	copy := driver
+	return &copy, nil
+}
+
+func (d *devDriversStore) clearDriverSignature(phoneNumber string) (*domain.DriverRecord, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	driver, ok := d.drivers[phoneNumber]
+	if !ok {
+		return nil, nil
+	}
+	driver.SignatureS3Key = ""
+	driver.SignatureUpdatedAt = ""
+	driver.SignatureUpdatedBy = ""
+	d.drivers[phoneNumber] = driver
+	copy := driver
+	return &copy, nil
 }
 
 func (d *devDriversStore) updateDriverUserID(phoneNumber, userID string) {

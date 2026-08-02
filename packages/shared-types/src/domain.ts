@@ -44,6 +44,11 @@ export interface SignaturePayload {
   imageDataUrl?: string;
   vectorPath?: Point[];
   signerName: string;
+  driverPhoneNumber?: string;
+  placedByDispatcher?: boolean;
+  pendingDriverConfirmation?: boolean;
+  confirmedAt?: string;
+  confirmedBy?: string;
 }
 
 export type AnnotationPayload =

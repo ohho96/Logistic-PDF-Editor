@@ -74,7 +74,15 @@ export function AnnotationOverlay({
 
           case "signature":
             return (
-              <div key={annotation.id} style={rectToStyle(annotation.payload.rect, scale)}>
+              <div
+                key={annotation.id}
+                style={rectToStyle(annotation.payload.rect, scale)}
+                className={
+                  annotation.payload.pendingDriverConfirmation && !annotation.payload.confirmedAt
+                    ? "rounded ring-2 ring-amber-400"
+                    : undefined
+                }
+              >
                 {annotation.payload.imageDataUrl ? (
                   <img
                     src={annotation.payload.imageDataUrl}

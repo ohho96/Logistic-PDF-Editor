@@ -27,6 +27,9 @@ const (
 	AuditSnapshotRestored      AuditAction = "snapshot.restored"
 	AuditDriverInvited         AuditAction = "driver.invited"
 	AuditDriverRegistered      AuditAction = "driver.registered"
+	AuditDriverProfileUpdated  AuditAction = "driver.profile_updated"
+	AuditDriverSignatureUpdated AuditAction = "driver.signature_updated"
+	AuditSignaturePlacedByDispatcher AuditAction = "signature.placed_by_dispatcher"
 )
 
 type DocumentSummary struct {
@@ -64,11 +67,15 @@ type AuditLogEntry struct {
 }
 
 type DriverRecord struct {
-	PhoneNumber string `json:"phoneNumber" dynamodbav:"phoneNumber"`
-	UserID      string `json:"userId" dynamodbav:"userId"`
-	Name        string `json:"name" dynamodbav:"name"`
-	CreatedAt   string `json:"createdAt" dynamodbav:"createdAt"`
-	CreatedBy   string `json:"createdBy" dynamodbav:"createdBy"`
+	PhoneNumber          string `json:"phoneNumber" dynamodbav:"phoneNumber"`
+	UserID               string `json:"userId" dynamodbav:"userId"`
+	Name                 string `json:"name" dynamodbav:"name"`
+	Initials             string `json:"initials,omitempty" dynamodbav:"initials,omitempty"`
+	SignatureS3Key       string `json:"signatureS3Key,omitempty" dynamodbav:"signatureS3Key,omitempty"`
+	SignatureUpdatedAt   string `json:"signatureUpdatedAt,omitempty" dynamodbav:"signatureUpdatedAt,omitempty"`
+	SignatureUpdatedBy   string `json:"signatureUpdatedBy,omitempty" dynamodbav:"signatureUpdatedBy,omitempty"`
+	CreatedAt            string `json:"createdAt" dynamodbav:"createdAt"`
+	CreatedBy            string `json:"createdBy" dynamodbav:"createdBy"`
 }
 
 type DriverInvite struct {

@@ -7,6 +7,7 @@ import { DocumentListPage } from "./pages/DocumentListPage";
 import { DocumentEditorPage } from "./pages/DocumentEditorPage";
 import { DocumentVersionsPage } from "./pages/DocumentVersionsPage";
 import { DriverSignPage } from "./pages/DriverSignPage";
+import { DriverManagementPage } from "./pages/DriverManagementPage";
 import { loadRuntimeConfig } from "./lib/runtime-config";
 import "./index.css";
 
@@ -25,6 +26,7 @@ async function bootstrap(): Promise<void> {
               <Route path="/documents" element={<DocumentListPage />} />
               <Route path="/documents/:id/edit" element={<DocumentEditorPage />} />
               <Route path="/documents/:id/versions" element={<DocumentVersionsPage />} />
+              <Route path="/drivers" element={<DriverManagementPage />} />
               <Route path="/sign/:documentId" element={<DriverSignPage />} />
             </Routes>
           </BrowserRouter>

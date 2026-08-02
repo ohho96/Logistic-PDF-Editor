@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -72,7 +73,12 @@ func (c *Client) GetDownloadURL(ctx context.Context, s3Key string) (string, erro
 	return out.URL, nil
 }
 
-func (c *Client) UploadDevFile(ctx context.Context, s3Key string, data []byte) error {
+func DriverSignatureKey(phoneNumber string) string {
+	safe := strings.TrimPrefix(phoneNumber, "+")
+	return "drivers/" + safe + "/signature.png"
+}
+
+func (c *Client) UploadObject(ctx context.Context, s3Key string, data []byte, contentType string) error {
 	if c.cfg.UseDevS3() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -84,11 +90,39 @@ func (c *Client) UploadDevFile(ctx context.Context, s3Key string, data []byte) e
 		Bucket:      aws.String(c.bucket()),
 		Key:         aws.String(s3Key),
 		Body:        bytes.NewReader(data),
-		ContentType: aws.String("application/pdf"),
+		ContentType: aws.String(contentType),
 	}); err != nil {
 		return fmt.Errorf("put object: %w", err)
 	}
 	return nil
+}
+
+func (c *Client) DeleteObject(ctx context.Context, s3Key string) error {
+	if c.cfg.UseDevS3() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.devFiles, s3Key)
+		return nil
+	}
+
+	if _, err := c.s3.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(c.bucket()),
+		Key:    aws.String(s3Key),
+	}); err != nil {
+		return fmt.Errorf("delete object: %w", err)
+	}
+	return nil
+}
+
+func (c *Client) ContentTypeForKey(s3Key string) string {
+	if strings.HasSuffix(strings.ToLower(s3Key), ".png") {
+		return "image/png"
+	}
+	return "application/pdf"
+}
+
+func (c *Client) UploadDevFile(ctx context.Context, s3Key string, data []byte) error {
+	return c.UploadObject(ctx, s3Key, data, c.ContentTypeForKey(s3Key))
 }
 
 func (c *Client) GetDevFile(s3Key string) ([]byte, bool) {
