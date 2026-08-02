@@ -7,8 +7,7 @@ A real-time collaborative PDF editor tailored for logistics operations. Features
 ```
 web/          React + Vite + pdf.js + Yjs
 ios/          SwiftUI + PDFKit + Apple Pencil + YSwift
-server/       Node.js WebSocket relay (Redis pub/sub)
-api/          REST control plane (documents, ACLs, audit)
+backend/      Go REST API + WebSocket Yjs relay (Redis, ygo merge)
 packages/     Shared TypeScript types and Yjs schema
 infra/        AWS CDK (ECS Fargate, ElastiCache, S3, DynamoDB, Cognito)
 ```
@@ -17,6 +16,7 @@ infra/        AWS CDK (ECS Fargate, ElastiCache, S3, DynamoDB, Cognito)
 
 ### Prerequisites
 
+- Go 1.25+
 - Node.js 20+
 - pnpm 9+
 - Redis (or Docker)
@@ -29,13 +29,10 @@ pnpm install
 # Terminal 1: Redis
 docker run -p 6379:6379 redis:7-alpine
 
-# Terminal 2: WebSocket sync server
-NODE_ENV=development pnpm --filter @logistic-pdf/server dev
+# Terminal 2: Go backend (API :3001 + WS :8080)
+cd backend && NODE_ENV=development go run ./cmd/server
 
-# Terminal 3: REST API
-NODE_ENV=development pnpm --filter @logistic-pdf/api dev
-
-# Terminal 4: Web client
+# Terminal 3: Web client
 pnpm --filter @logistic-pdf/web dev
 ```
 
@@ -98,19 +95,17 @@ pnpm cdk bootstrap
 pnpm cdk deploy
 ```
 
-Configure environment variables from CDK outputs in `server/.env` and `api/.env`.
+Configure environment variables from CDK outputs — see `backend/.env.example`.
 
 ## Testing
 
 ```bash
-pnpm test          # Unit tests across all packages
-pnpm typecheck     # TypeScript validation
-pnpm build         # Build all packages
+pnpm test              # Frontend + infra unit tests
+pnpm test:backend      # Go backend tests
+pnpm typecheck         # TypeScript validation
+pnpm build             # Build web + shared types + infra
 
-# Load test (requires Redis + server running)
-pnpm --filter @logistic-pdf/server exec tsx scripts/load-test.ts
-
-# E2E (Playwright)
+# E2E (Playwright — starts Go backend + web; requires Redis on :6379)
 pnpm --filter @logistic-pdf/web run test:e2e
 ```
 
@@ -127,9 +122,8 @@ cd ios && swift test
 
 | Package | Description |
 |---------|-------------|
+| `backend/` | Go REST API + WebSocket server |
 | `@logistic-pdf/shared-types` | Yjs schema, domain types, API contracts |
-| `@logistic-pdf/server` | WebSocket relay with Redis pub/sub |
-| `@logistic-pdf/api` | Document CRUD, sharing, audit, presigned URLs |
 | `@logistic-pdf/web` | React PDF editor with collaborative tools |
 | `@logistic-pdf/infra` | AWS CDK infrastructure stack |
 | `ios/` | SwiftUI iPadOS app with PDFKit |

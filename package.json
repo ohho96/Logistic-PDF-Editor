@@ -6,8 +6,9 @@
   "scripts": {
     "build": "pnpm -r run build",
     "dev": "pnpm -r --parallel run dev",
-    "lint": "eslint api/src server/src web/src packages/shared-types/src infra/bin infra/lib --ext .ts,.tsx",
+    "lint": "eslint web/src packages/shared-types/src infra/bin infra/lib --ext .ts,.tsx",
     "test": "pnpm -r run test",
+    "test:backend": "cd backend && go test ./...",
     "typecheck": "pnpm --filter @logistic-pdf/shared-types build && pnpm -r run typecheck"
   },
   "engines": {
