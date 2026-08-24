@@ -2,13 +2,12 @@
   "name": "logistic-pdf-editor",
   "private": true,
   "version": "0.1.0",
-  "description": "Real-time collaborative PDF editor for logistics operations",
+  "description": "Local-only web app for filling logistics PDF and JPG templates",
   "scripts": {
     "build": "pnpm -r run build",
-    "dev": "pnpm -r --parallel run dev",
-    "lint": "eslint web/src packages/shared-types/src infra/bin infra/lib --ext .ts,.tsx",
+    "dev": "pnpm --filter @logistic-pdf/web dev",
+    "lint": "eslint web/src packages/shared-types/src --ext .ts,.tsx",
     "test": "pnpm -r run test",
-    "test:backend": "cd backend && go test ./...",
     "typecheck": "pnpm --filter @logistic-pdf/shared-types build && pnpm -r run typecheck"
   },
   "engines": {

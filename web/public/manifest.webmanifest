@@ -1,10 +1,9 @@
 {
   "name": "Logistic PDF Editor",
-  "short_name": "LogisticPDF",
-  "description": "Sign and review logistics documents in your browser",
+  "short_name": "ohho96",
+  "description": "Fill logistics PDF and JPG templates on this computer. No cloud.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f9fafb",
-  "theme_color": "#2563eb",
-  "orientation": "portrait-primary"
+  "theme_color": "#2563eb"
 }

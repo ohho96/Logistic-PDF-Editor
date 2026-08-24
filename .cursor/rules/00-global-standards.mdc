@@ -4,9 +4,7 @@ alwaysApply: true
 ---
 
 # Project Context
-We are building a real-time collaborative PDF editor for logistics operations (dispatchers and terminals). 
-The architecture relies on a React web client, a Swift native iPadOS client, and an AWS ECS Fargate server handling WebSocket connections. 
-All real-time state synchronization is managed via Yjs (CRDT).
+We are building a local-only web app for logistics paperwork. Dispatchers fill PDF and JPG templates from scripts and download the stamped copy. Files stay in Documents/ohho96 on the user's computer. There is no backend server, database, or live collaboration.
 
 # Universal Rules
 - Never use `any` types in TypeScript; use `unknown` and type narrowing.

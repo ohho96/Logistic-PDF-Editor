@@ -15,13 +15,13 @@
   "dependencies": {
     "@logistic-pdf/shared-types": "workspace:*",
     "@tanstack/react-query": "^5.62.8",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.9.155",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.1.0",
-    "y-indexeddb": "^9.0.12",
-    "y-protocols": "^1.0.6",
-    "yjs": "^13.6.27"
+    "tabulator-tables": "^6.5.2",
+    "xlsx": "0.18.5"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.1",

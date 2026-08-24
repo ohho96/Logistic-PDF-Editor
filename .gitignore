@@ -8,10 +8,6 @@ build/
 coverage/
 .turbo/
 *.tsbuildinfo
-infra/cdk.out/
-.aws-sam/
-ios/.build/
-ios/DerivedData/
-*.xcuserstate
 playwright-report/
 test-results/
+.dev/

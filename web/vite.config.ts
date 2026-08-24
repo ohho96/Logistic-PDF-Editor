@@ -8,7 +8,6 @@ const webRoot = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    // Prefer TypeScript source so Vite works before shared-types dist is built.
     alias: {
       "@logistic-pdf/shared-types": path.resolve(
         webRoot,
@@ -18,19 +17,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: {
-      "/api": {
-        target: "http://localhost:3001",
-        changeOrigin: true,
-      },
-      // Dev auth helper lives on the API root, not under /api.
-      "/dev": {
-        target: "http://localhost:3001",
-        changeOrigin: true,
-      },
-    },
   },
   optimizeDeps: {
-    include: ["pdfjs-dist"],
+    include: ["pdfjs-dist", "pdf-lib", "xlsx"],
   },
 });

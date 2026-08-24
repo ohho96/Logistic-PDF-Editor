@@ -1,122 +1,203 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { DriverProfile } from "@logistic-pdf/shared-types";
-import { useAuth } from "../context/AuthContext";
-import { createApiClient } from "../lib/api-client";
-import { DriverEditModal } from "../components/DriverEditModal";
+import { DriverFormModal } from "../components/DriverFormModal";
+import { DriversTable } from "../components/DriversTable";
+import { LocalDriverStorageBanner } from "../components/LocalDriverStorageBanner";
+import { useLocalDrivers } from "../context/LocalDriverContext";
+import { useDriverProfilesQuery } from "../hooks/use-driver-data";
+import {
+  DRIVER_IMPORT_TEMPLATE_CSV_FILENAME,
+  DRIVER_IMPORT_TEMPLATE_XLSX_FILENAME,
+  DRIVER_SPREADSHEET_ACCEPT,
+  driverImportTemplateCsv,
+  driverImportTemplateXlsx,
+  formatDriverImportSummary,
+} from "../lib/driver-import";
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export function DriverManagementPage() {
-  const { token, isAuthenticated, login, role, logout } = useAuth();
-  const api = createApiClient(token);
+  const queryClient = useQueryClient();
+  const { importDriversSpreadsheet } = useLocalDrivers();
+  const [formMode, setFormMode] = useState<"add" | "edit" | null>(null);
   const [editingDriver, setEditingDriver] = useState<DriverProfile | null>(null);
+  const [search, setSearch] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["drivers", token],
-    queryFn: async () => {
-      const list = await api.listDrivers();
-      const profiles = await Promise.all(
-        list.items.map((driver) => api.getDriver(driver.phoneNumber)),
+  const { data, isLoading, error, refetch } = useDriverProfilesQuery();
+
+  const filteredDrivers = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) {
+      return data ?? [];
+    }
+    return (data ?? []).filter(
+      (driver) =>
+        driver.name.toLowerCase().includes(query) ||
+        driver.phoneNumber.includes(query) ||
+        (driver.driverNumber ?? "").toLowerCase().includes(query) ||
+        (driver.truckNumber ?? "").toLowerCase().includes(query) ||
+        (driver.truckPlate ?? "").toLowerCase().includes(query) ||
+        (driver.partnerNumber ?? "").toLowerCase().includes(query) ||
+        (driver.firstName ?? "").toLowerCase().includes(query) ||
+        (driver.lastName ?? "").toLowerCase().includes(query),
+    );
+  }, [data, search]);
+
+  const handleSaved = (): void => {
+    void queryClient.invalidateQueries({ queryKey: ["local-driver-profiles"] });
+    void queryClient.invalidateQueries({ queryKey: ["local-drivers"] });
+    void refetch();
+  };
+
+  const openEdit = (driver: DriverProfile): void => {
+    setEditingDriver(driver);
+    setFormMode("edit");
+  };
+
+  const importSpreadsheet = async (file: File): Promise<void> => {
+    setImporting(true);
+    setImportError(null);
+    setImportMessage(null);
+    try {
+      const summary = await importDriversSpreadsheet(file);
+      setImportMessage(formatDriverImportSummary(summary));
+      handleSaved();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Import failed";
+      setImportError(message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const downloadCsvTemplate = (): void => {
+    setImportError(null);
+    try {
+      const csv = driverImportTemplateCsv();
+      downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), DRIVER_IMPORT_TEMPLATE_CSV_FILENAME);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not download the CSV template";
+      setImportError(message);
+    }
+  };
+
+  const downloadExcelTemplate = async (): Promise<void> => {
+    setImportError(null);
+    try {
+      const bytes = await driverImportTemplateXlsx();
+      downloadBlob(
+        new Blob([bytes], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+        DRIVER_IMPORT_TEMPLATE_XLSX_FILENAME,
       );
-      return profiles;
-    },
-    enabled: isAuthenticated && role === "dispatcher",
-  });
-
-  if (!isAuthenticated) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4">
-        <h1 className="text-2xl font-bold">Driver management</h1>
-        <button
-          type="button"
-          onClick={() => void login("dispatcher-1", "dispatcher")}
-          className="rounded bg-logistics-500 px-4 py-2 text-white"
-        >
-          Login as Dispatcher
-        </button>
-      </div>
-    );
-  }
-
-  if (role !== "dispatcher") {
-    return (
-      <div className="mx-auto max-w-2xl p-8 text-center">
-        <p className="text-gray-600">Only dispatchers can manage drivers.</p>
-        <Link to="/documents" className="mt-4 inline-block text-logistics-500 hover:underline">
-          Back to documents
-        </Link>
-      </div>
-    );
-  }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not download the Excel template";
+      setImportError(message);
+    }
+  };
 
   return (
-    <div className="mx-auto max-w-3xl p-8">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="mx-auto max-w-6xl p-8">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link to="/documents" className="text-sm text-logistics-500 hover:underline">
-            ← Documents
-          </Link>
-          <h1 className="mt-1 text-2xl font-bold">Drivers</h1>
-          <p className="text-sm text-gray-500">Manage initials and saved signatures</p>
+          <h1 className="text-2xl font-bold">Drivers</h1>
+          <p className="text-sm text-gray-500">
+            Download a CSV or Excel template, fill the columns, then import into Driver.ohho96.
+            Phone and driver # are required.
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={logout}
-          className="rounded border border-gray-300 px-4 py-2 text-sm text-gray-700"
-        >
-          Logout
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={downloadCsvTemplate}
+            className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Download CSV template
+          </button>
+          <button
+            type="button"
+            onClick={() => void downloadExcelTemplate()}
+            className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Download Excel template
+          </button>
+          <label className="cursor-pointer rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+            {importing ? "Importing..." : "Import Excel / CSV"}
+            <input
+              type="file"
+              accept={DRIVER_SPREADSHEET_ACCEPT}
+              aria-label="Import Excel or CSV"
+              className="hidden"
+              disabled={importing}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) {
+                  return;
+                }
+                void importSpreadsheet(file);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingDriver(null);
+              setFormMode("add");
+            }}
+            className="rounded bg-logistics-500 px-4 py-2 text-sm font-medium text-white hover:bg-logistics-600"
+          >
+            Add driver
+          </button>
+        </div>
       </div>
+
+      <LocalDriverStorageBanner />
+
+      <div className="mb-4">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name, phone, driver #, truck, or partner #"
+          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        />
+      </div>
+
+      {importMessage && <p className="mb-4 text-sm text-emerald-800">{importMessage}</p>}
+      {importError && <p className="mb-4 text-sm text-red-600">{importError}</p>}
 
       {isLoading && <p className="text-gray-500">Loading drivers...</p>}
       {error && <p className="text-red-600">{(error as Error).message}</p>}
 
-      <div className="space-y-2">
-        {(data ?? []).map((driver) => (
-          <div
-            key={driver.phoneNumber}
-            className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-4"
-          >
-            <div>
-              <h2 className="font-semibold">{driver.name}</h2>
-              <p className="text-sm text-gray-500">
-                {driver.phoneNumber}
-                {driver.initials ? ` · ${driver.initials}` : ""}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              {driver.signatureUrl ? (
-                <img
-                  src={driver.signatureUrl}
-                  alt=""
-                  className="h-8 max-w-[100px] object-contain"
-                />
-              ) : (
-                <span className="text-xs text-gray-400">No signature</span>
-              )}
-              <button
-                type="button"
-                onClick={() => setEditingDriver(driver)}
-                className="rounded bg-logistics-100 px-3 py-1.5 text-xs font-medium text-logistics-700"
-              >
-                Edit
-              </button>
-            </div>
-          </div>
-        ))}
+      {!isLoading && (
+        <DriversTable drivers={filteredDrivers} onEdit={openEdit} />
+      )}
 
-        {(data ?? []).length === 0 && !isLoading && (
-          <p className="text-center text-gray-500">
-            No drivers registered yet. Register one when sending a document to a driver.
-          </p>
-        )}
-      </div>
-
-      {editingDriver && (
-        <DriverEditModal
-          driver={editingDriver}
-          token={token}
-          onClose={() => setEditingDriver(null)}
+      {formMode && (
+        <DriverFormModal
+          mode={formMode}
+          driver={formMode === "edit" ? editingDriver ?? undefined : undefined}
+          onClose={() => {
+            setFormMode(null);
+            setEditingDriver(null);
+          }}
+          onSaved={handleSaved}
         />
       )}
     </div>

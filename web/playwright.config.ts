@@ -21,28 +21,11 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
-  webServer: [
-    {
-      command:
-        "cd backend && go run ./cmd/server",
-      cwd: repoRoot,
-      port: 3001,
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-      env: {
-        NODE_ENV: "development",
-        PORT: "3001",
-        WS_PORT: "8080",
-        REDIS_URL: "redis://localhost:6379",
-        WS_URL: "ws://localhost:8080",
-      },
-    },
-    {
-      command: "pnpm --filter @logistic-pdf/web dev",
-      cwd: repoRoot,
-      port: 5173,
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-    },
-  ],
+  webServer: {
+    command: "pnpm --filter @logistic-pdf/web dev",
+    cwd: repoRoot,
+    port: 5173,
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
 });

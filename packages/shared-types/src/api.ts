@@ -1,123 +1,25 @@
-import type {
-  Annotation,
-  DocMeta,
-  FormFieldValue,
-  UserRole,
-} from "./domain.js";
-
-export interface CreateDocumentRequest {
-  title: string;
-}
-
-export interface CreateDocumentResponse {
-  documentId: string;
-  versionId: string;
-  uploadUrl: string;
-}
-
-export interface DocumentSummary {
-  documentId: string;
-  title: string;
-  status: DocMeta["status"];
-  activeVersionId: string;
+export interface DriverAsset {
+  id: string;
+  kind: "initials" | "signature";
+  label: string;
+  value?: string;
+  signatureUrl?: string;
   createdAt: string;
-  updatedAt: string;
   createdBy: string;
 }
-
-export interface DocumentDetail extends DocumentSummary {
-  downloadUrl: string;
-  role: UserRole;
-}
-
-export interface DocumentVersion {
-  versionId: string;
-  documentId: string;
-  s3Key: string;
-  uploadedBy: string;
-  uploadedAt: string;
-  pageCount?: number;
-}
-
-export interface ShareDocumentRequest {
-  userId: string;
-  role: UserRole;
-}
-
-export interface ShareDocumentResponse {
-  documentId: string;
-  userId: string;
-  role: UserRole;
-}
-
-export interface AuditLogEntry {
-  auditId: string;
-  documentId: string;
-  userId: string;
-  action: AuditAction;
-  metadata: Record<string, string>;
-  timestamp: string;
-}
-
-export type AuditAction =
-  | "document.created"
-  | "document.version_uploaded"
-  | "document.shared"
-  | "document.share_revoked"
-  | "session.joined"
-  | "session.left"
-  | "form.submitted"
-  | "signature.applied"
-  | "snapshot.restored"
-  | "driver.invited"
-  | "driver.registered"
-  | "driver.profile_updated"
-  | "driver.signature_updated"
-  | "signature.placed_by_dispatcher";
-
-export interface WsTokenResponse {
-  token: string;
-  expiresAt: string;
-  wsUrl: string;
-}
-
-export interface ApiError {
-  error: string;
-  code: string;
-}
-
-export interface PaginatedResponse<T> {
-  items: T[];
-  nextCursor?: string;
-}
-
-export interface UploadVersionResponse {
-  versionId: string;
-  uploadUrl: string;
-}
-
-export interface RestoreSnapshotRequest {
-  snapshotKey: string;
-}
-
-export interface YjsSnapshotMeta {
-  documentId: string;
-  s3Key: string;
-  createdAt: string;
-}
-
-export type SerializedAnnotation = Annotation;
-export type SerializedFormField = FormFieldValue;
-export type SerializedDocMeta = DocMeta;
 
 export interface DriverRecord {
   phoneNumber: string;
   userId: string;
+  driverNumber?: string;
+  firstName?: string;
+  lastName?: string;
   name: string;
+  truckNumber?: string;
+  truckPlate?: string;
+  partnerNumber?: string;
   initials?: string;
-  signatureS3Key?: string;
-  signatureUpdatedAt?: string;
-  signatureUpdatedBy?: string;
+  assets?: DriverAsset[];
   createdAt: string;
   createdBy: string;
 }
@@ -128,68 +30,82 @@ export interface DriverProfile extends DriverRecord {
 
 export interface RegisterDriverRequest {
   phoneNumber: string;
-  name: string;
-  initials?: string;
+  driverNumber: string;
+  name?: string;
+  firstName: string;
+  lastName: string;
+  truckNumber?: string;
+  truckPlate?: string;
+  partnerNumber?: string;
 }
 
 export interface UpdateDriverRequest {
-  name?: string;
+  driverNumber?: string;
+  firstName?: string;
+  lastName?: string;
+  truckNumber?: string;
+  truckPlate?: string;
+  partnerNumber?: string;
   initials?: string;
 }
 
-export interface PlaceDriverSignatureRequest {
-  driverPhoneNumber: string;
-  annotationId: string;
-}
-
-export interface RegisterDriverResponse {
-  phoneNumber: string;
-  userId: string;
+export interface InitialDocument {
+  initialDocumentId: string;
   name: string;
+  description?: string;
+  fileName?: string;
+  downloadUrl?: string;
+  createdAt: string;
+  createdBy: string;
 }
 
-export interface InviteDriverRequest {
-  phoneNumber: string;
+export type ScriptSlotKind =
+  | "signature"
+  | "initials"
+  | "name"
+  | "date"
+  | "reference"
+  | "phone"
+  | "driverNumber"
+  | "truckNumber"
+  | "truckPlate"
+  | "partnerNumber"
+  | "text"
+  | "prefill";
+
+export interface ScriptSlot {
+  id: string;
+  kind: ScriptSlotKind;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  label?: string;
+  /** Internal group id when a field should not share a generate input. */
+  ref?: string;
+  /** 1 or 2 when the field belongs to a specific driver. */
+  driverIndex?: 1 | 2;
+  /** Value stamped from the script. Hidden from Fill when set. */
+  prefill?: string;
 }
 
-export interface InviteDriverResponse {
-  documentId: string;
-  phoneNumber: string;
-  signUrl: string;
-  inviteId: string;
-  expiresAt: string;
+export interface SigningScript {
+  scriptId: string;
+  name: string;
+  initialDocumentId: string;
+  slots?: ScriptSlot[];
+  createdAt: string;
+  createdBy: string;
 }
 
-export interface PhoneAuthStartRequest {
-  phoneNumber: string;
-  documentId?: string;
-  inviteToken?: string;
+export interface CreateScriptRequest {
+  name: string;
+  initialDocumentId: string;
+  slots?: ScriptSlot[];
 }
 
-export interface PhoneAuthStartResponse {
-  session: string;
-  phoneNumber: string;
-  message: string;
-}
-
-export interface PhoneAuthVerifyRequest {
-  phoneNumber: string;
-  code: string;
-  session: string;
-}
-
-export interface PhoneAuthVerifyResponse {
-  token: string;
-  refreshToken?: string;
-  expiresIn: number;
-  userId: string;
-  phoneNumber: string;
-  role: UserRole;
-}
-
-export interface InviteValidationResponse {
-  documentId: string;
-  phoneNumber: string;
-  documentTitle: string;
-  valid: boolean;
+export interface FilledCopy {
+  fileName: string;
+  modifiedAt: string;
 }
