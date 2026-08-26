@@ -1,4 +1,5 @@
 import type { OhhoStoredDriver } from "./ohho-format";
+import { joinDriverName, splitDriverName } from "./driver-name";
 import { parseSpreadsheetText } from "./fill-rows";
 import { normalizePhoneNumber } from "./phone-utils";
 
@@ -82,7 +83,6 @@ const POSITIONAL_FIELDS: DriverImportField[] = [
   "driverNumber",
   "firstName",
   "lastName",
-  "name",
   "truckNumber",
   "truckPlate",
   "partnerNumber",
@@ -210,17 +210,6 @@ function mappedOptional(
   return value.length > 0 ? value : null;
 }
 
-function splitDisplayName(name: string): { firstName: string; lastName: string } {
-  const trimmed = name.trim();
-  const spaceIndex = trimmed.indexOf(" ");
-  if (spaceIndex === -1) {
-    return { firstName: trimmed, lastName: "" };
-  }
-  return {
-    firstName: trimmed.slice(0, spaceIndex),
-    lastName: trimmed.slice(spaceIndex + 1).trim(),
-  };
-}
 
 function optionalStored(value: string | null | undefined): string | undefined {
   if (value === undefined || value === null || value.trim() === "") {
@@ -391,12 +380,12 @@ function rowFromCells(
   let lastName = mappedValue(cells, mapping, "lastName");
   const name = mappedValue(cells, mapping, "name");
   if (!firstName && !lastName && name) {
-    const split = splitDisplayName(name);
+    const split = splitDriverName(name);
     firstName = split.firstName;
     lastName = split.lastName;
   }
 
-  const displayName = `${firstName} ${lastName}`.trim() || name;
+  const displayName = joinDriverName(firstName, lastName, name);
   if (!displayName) {
     return { reason: "missing name" };
   }

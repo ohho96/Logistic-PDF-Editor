@@ -1,4 +1,5 @@
 import type { DriverProfile, ScriptSlot, ScriptSlotKind } from "@logistic-pdf/shared-types";
+import { splitDriverName } from "./driver-name";
 import { sanitizeFileName } from "./ohho-format";
 import { DEFAULT_SIGN_FONT_ID, isSignKind, type ScriptFontId } from "./script-fonts";
 
@@ -27,6 +28,18 @@ export const SCRIPT_FIELD_TOOLS: ScriptFieldTool[] = [
     label: "Name",
     activeClass: "bg-emerald-600 text-white",
     idleClass: "bg-emerald-50 text-emerald-800",
+  },
+  {
+    kind: "firstName",
+    label: "First name",
+    activeClass: "bg-lime-600 text-white",
+    idleClass: "bg-lime-50 text-lime-800",
+  },
+  {
+    kind: "lastName",
+    label: "Last name",
+    activeClass: "bg-green-700 text-white",
+    idleClass: "bg-green-50 text-green-800",
   },
   {
     kind: "date",
@@ -87,8 +100,9 @@ export const SCRIPT_FIELD_TOOLS: ScriptFieldTool[] = [
 const KEYWORD_KIND_ORDER: ScriptSlotKind[] = [
   "reference",
   "name",
+  "firstName",
+  "lastName",
   "driverNumber",
-  "date",
   "phone",
   "truckNumber",
   "truckPlate",
@@ -100,6 +114,8 @@ const DRIVER_OWNED_KINDS: ScriptSlotKind[] = [
   "signature",
   "initials",
   "name",
+  "firstName",
+  "lastName",
   "phone",
   "driverNumber",
 ];
@@ -107,6 +123,8 @@ const DRIVER_OWNED_KINDS: ScriptSlotKind[] = [
 export type ScriptDriverPrefill = Pick<
   DriverProfile,
   | "name"
+  | "firstName"
+  | "lastName"
   | "phoneNumber"
   | "driverNumber"
   | "truckNumber"
@@ -288,6 +306,12 @@ export function defaultSlotValue(kind: ScriptSlotKind, driver?: ScriptDriverPref
   if (kind === "name" || kind === "signature") {
     return driver.name;
   }
+  if (kind === "firstName") {
+    return driver.firstName?.trim() || splitDriverName(driver.name).firstName;
+  }
+  if (kind === "lastName") {
+    return driver.lastName?.trim() || splitDriverName(driver.name).lastName;
+  }
   if (kind === "initials") {
     return driver.initials?.trim() || initialsFromName(driver.name);
   }
@@ -352,7 +376,7 @@ export function generatedFileName(
   const byKind = new Map<ScriptSlotKind, string>();
   for (const slot of slots) {
     const value = values[slot.id]?.trim();
-    if (!value || isSignKind(slot.kind) || byKind.has(slot.kind)) {
+    if (!value || isSignKind(slot.kind) || slot.kind === "date" || byKind.has(slot.kind)) {
       continue;
     }
     byKind.set(slot.kind, value);
@@ -367,7 +391,7 @@ export function generatedFileName(
   if (keywords.length === 0) {
     for (const slot of slots) {
       const value = values[slot.id]?.trim();
-      if (!value) {
+      if (!value || isSignKind(slot.kind) || slot.kind === "date") {
         continue;
       }
       const part = sanitizeFileName(value);

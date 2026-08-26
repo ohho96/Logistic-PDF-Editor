@@ -30,6 +30,8 @@ export interface BuiltFillDocument {
 
 const DRIVER_LOOKUP_KINDS: ScriptSlotKind[] = [
   "name",
+  "firstName",
+  "lastName",
   "phone",
   "driverNumber",
   "truckNumber",
@@ -98,6 +100,18 @@ export function createFillSheetRow(columns: FillColumn[]): OhhoFillSheetRow {
   };
 }
 
+export function removeFillSheetRow(
+  rows: OhhoFillSheetRow[],
+  rowId: string,
+  columns: FillColumn[],
+): OhhoFillSheetRow[] {
+  const next = rows.filter((row) => row.id !== rowId);
+  if (next.length > 0) {
+    return next;
+  }
+  return [createFillSheetRow(columns)];
+}
+
 export function sheetForScript(
   sheets: OhhoFillSheet[],
   scriptId: string,
@@ -142,6 +156,8 @@ export function phonesLookEqual(left: string, right: string): boolean {
 export function toScriptPrefill(driver: DriverRecord): ScriptDriverPrefill {
   return {
     name: driver.name,
+    firstName: driver.firstName,
+    lastName: driver.lastName,
     phoneNumber: driver.phoneNumber,
     driverNumber: driver.driverNumber,
     truckNumber: driver.truckNumber,
@@ -195,6 +211,8 @@ function columnForDriver(
 
 const DRIVER_AUTOFILL_KINDS: ScriptSlotKind[] = [
   "name",
+  "firstName",
+  "lastName",
   "phone",
   "truckNumber",
   "truckPlate",

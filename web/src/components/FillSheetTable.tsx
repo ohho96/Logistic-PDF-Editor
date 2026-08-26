@@ -6,6 +6,7 @@ import {
   applyDriverPrefill,
   applySpreadsheetPaste,
   isSpreadsheetClipboard,
+  removeFillSheetRow,
   type FillColumn,
 } from "../lib/fill-rows";
 import "tabulator-tables/dist/css/tabulator.min.css";
@@ -157,7 +158,7 @@ export function FillSheetTable({
       }
       table = new TabulatorFull(host, {
         data: toTableData(rowsRef.current, columnsRef.current),
-        layout: "fitDataStretch",
+        layout: "fitData",
         height: "420px",
         placeholder: "Paste rows from Excel or Google Sheets",
         editTriggerEvent: "click",
@@ -171,10 +172,12 @@ export function FillSheetTable({
           {
             title: "#",
             formatter: "rownum",
-            width: 44,
+            width: 48,
+            minWidth: 48,
             hozAlign: "center",
             headerSort: false,
             frozen: true,
+            resizable: false,
             clipboard: false,
           },
           ...columnsRef.current.map((column) => ({
@@ -183,20 +186,43 @@ export function FillSheetTable({
             editor: "input",
             headerSort: false,
             minWidth: 140,
+            width: 180,
+            widthShrink: 0,
+            resizable: true,
           })),
           {
-            title: "",
-            field: "_fill",
-            width: 72,
+            title: "Actions",
+            field: "_actions",
+            width: 184,
+            minWidth: 184,
+            hozAlign: "right",
             headerSort: false,
+            frozen: true,
+            resizable: false,
             clipboard: false,
+            cssClass: "fill-sheet-actions-col",
             formatter: (cell) => {
               const id = cell.getRow().getData().id;
               const label = fillingIdRef.current === id ? "Filling" : "Fill";
-              return `<button type="button" class="fill-sheet-row-btn">${label}</button>`;
+              return `<div class="fill-sheet-row-actions"><button type="button" class="fill-sheet-row-btn" data-action="fill">${label}</button><button type="button" class="fill-sheet-row-btn fill-sheet-row-btn-delete" data-action="delete">Delete</button></div>`;
             },
-            cellClick: (_event, cell) => {
+            cellClick: (event, cell) => {
+              const target = event.target;
+              if (!(target instanceof HTMLElement)) {
+                return;
+              }
+              const button = target.closest("button");
+              const action = button?.getAttribute("data-action");
               const data = cell.getRow().getData();
+              if (action === "delete") {
+                event.stopPropagation();
+                const next = removeFillSheetRow(rowsRef.current, data.id, columnsRef.current);
+                onRowsChangeRef.current(next);
+                return;
+              }
+              if (action !== "fill") {
+                return;
+              }
               const row = fromTableData([data], columnsRef.current)[0];
               if (row) {
                 onFillRowRef.current(row);
@@ -227,10 +253,23 @@ export function FillSheetTable({
     });
 
     host.addEventListener("paste", onPaste, true);
+    const onWheel = (event: WheelEvent): void => {
+      if (!event.shiftKey || event.deltaY === 0) {
+        return;
+      }
+      const holder = host.querySelector(".tabulator-tableholder");
+      if (!(holder instanceof HTMLElement) || holder.scrollWidth <= holder.clientWidth) {
+        return;
+      }
+      event.preventDefault();
+      holder.scrollLeft += event.deltaY;
+    };
+    host.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       disposed = true;
       window.cancelAnimationFrame(frame);
       host.removeEventListener("paste", onPaste, true);
+      host.removeEventListener("wheel", onWheel);
       tableRef.current = null;
       table?.destroy();
     };
@@ -263,6 +302,18 @@ export function FillSheetTable({
       // Table was destroyed during a React Strict Mode remount.
     }
   }, [fillingId]);
+
+  useEffect(() => {
+    const onResize = (): void => {
+      try {
+        tableRef.current?.redraw(true);
+      } catch {
+        // Table was destroyed during a React Strict Mode remount.
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   return (
     <div className="fill-sheet">

@@ -8,8 +8,11 @@ declare module "tabulator-tables" {
     hozAlign?: string;
     width?: number;
     minWidth?: number;
+    widthShrink?: number;
     frozen?: boolean;
     clipboard?: boolean;
+    cssClass?: string;
+    resizable?: boolean;
     cellClick?: (event: Event, cell: TabulatorCell) => void;
   }
 

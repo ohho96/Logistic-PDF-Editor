@@ -8,20 +8,88 @@ body {
   @apply bg-gray-50 text-gray-900 antialiased;
 }
 
+.fill-sheet {
+  width: 100%;
+  min-width: 0;
+}
+
 .fill-sheet .tabulator {
   border: none;
+  width: 100%;
+  max-width: 100%;
   font-size: 13px;
 }
 
 .fill-sheet .tabulator-header {
   background: #f9fafb;
+  overflow: hidden;
+}
+
+.fill-sheet .tabulator-tableholder {
+  overflow-x: scroll;
+  overflow-y: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.fill-sheet .tabulator-tableholder::-webkit-scrollbar {
+  height: 12px;
+}
+
+.fill-sheet .tabulator-tableholder::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 6px;
+}
+
+.fill-sheet .tabulator-tableholder::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+
+.fill-sheet .tabulator-table {
+  min-width: max-content;
+}
+
+.fill-sheet .tabulator-header .tabulator-col.tabulator-frozen {
+  background: #f9fafb;
+  z-index: 3;
+}
+
+.fill-sheet .tabulator-row .tabulator-cell.tabulator-frozen {
+  background: #fff;
+  z-index: 2;
+}
+
+.fill-sheet .tabulator-frozen-right {
+  box-shadow: -6px 0 8px -6px rgb(15 23 42 / 0.18);
+}
+
+.fill-sheet .fill-sheet-actions-col,
+.fill-sheet .tabulator-row .tabulator-cell.fill-sheet-actions-col {
+  overflow: visible;
+}
+
+.fill-sheet-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: max-content;
 }
 
 .fill-sheet-row-btn {
+  flex: 0 0 auto;
   border-radius: 4px;
   background: #16a34a;
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 600;
   color: #fff;
+  white-space: nowrap;
+}
+
+.fill-sheet-row-btn-delete {
+  background: #fff;
+  color: #b91c1c;
+  box-shadow: inset 0 0 0 1px #fecaca;
 }

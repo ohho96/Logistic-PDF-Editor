@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ScriptSlot, SigningScript } from "@logistic-pdf/shared-types";
 import { useLocalDrivers } from "../context/LocalDriverContext";
@@ -13,14 +14,90 @@ import {
 import { contentTypeForFileName, OHHO_APP_FOLDER_NAME, OHHO_SCRIPTS_FOLDER_NAME } from "../lib/ohho-format";
 import { scriptFieldLabel } from "../lib/script-fields";
 
+function ScriptWorkspaceShell({
+  title,
+  subtitle,
+  error,
+  headerExtra,
+  closeLabel,
+  onClose,
+  actionLabel,
+  actionPending,
+  actionBusyLabel = "Saving...",
+  actionDisabled,
+  onAction,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  error: string | null;
+  headerExtra?: ReactNode;
+  closeLabel: string;
+  onClose: () => void;
+  actionLabel: string;
+  actionPending: boolean;
+  actionBusyLabel?: string;
+  actionDisabled?: boolean;
+  onAction: () => void;
+  children: ReactNode;
+}) {
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-white"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="script-workspace-title"
+    >
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-gray-200 px-4 py-3 sm:px-6">
+        <div className="min-w-0 flex-1">
+          <h2 id="script-workspace-title" className="truncate text-lg font-semibold text-gray-900">
+            {title}
+          </h2>
+          {subtitle && <p className="mt-0.5 text-sm text-gray-500">{subtitle}</p>}
+          {headerExtra}
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={actionPending}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 disabled:opacity-50"
+          >
+            {closeLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onAction}
+            disabled={actionPending || actionDisabled}
+            className="rounded-lg bg-logistics-500 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {actionPending ? actionBusyLabel : actionLabel}
+          </button>
+        </div>
+      </div>
+      {error && (
+        <div className="mx-4 mt-3 shrink-0 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 sm:mx-6">
+          {error}
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6 sm:py-4">
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function LocalScriptPreview({
   documentId,
   slots,
   onSlotsChange,
+  fillHeight = false,
 }: {
   documentId: string;
   slots: ScriptSlot[];
   onSlotsChange: (slots: ScriptSlot[]) => void;
+  fillHeight?: boolean;
 }) {
   const { docs } = useLocalDrivers();
   const [fileUrl, setFileUrl] = useState<string | null>(null);
@@ -63,16 +140,23 @@ function LocalScriptPreview({
     return <p className="text-sm text-red-600">{loadError}</p>;
   }
   if (!fileUrl) {
-    return <p className="text-sm text-gray-500">Loading document...</p>;
+    return (
+      <div className={fillHeight ? "flex h-full min-h-0 items-center justify-center" : undefined}>
+        <p className="text-sm text-gray-500">Loading document...</p>
+      </div>
+    );
   }
 
   return (
-    <ScriptSlotEditor
-      fileUrl={fileUrl}
-      contentType={contentType}
-      slots={slots}
-      onSlotsChange={onSlotsChange}
-    />
+    <div className={fillHeight ? "h-full min-h-0" : undefined}>
+      <ScriptSlotEditor
+        fileUrl={fileUrl}
+        contentType={contentType}
+        slots={slots}
+        onSlotsChange={onSlotsChange}
+        fillHeight={fillHeight}
+      />
+    </div>
   );
 }
 
@@ -163,8 +247,50 @@ export function ScriptsPage() {
     },
   });
 
+  const closeCreateWorkspace = useCallback((): void => {
+    if (createMutation.isPending) {
+      return;
+    }
+    setInitialDocumentId("");
+    setCreateSlots([]);
+  }, [createMutation.isPending]);
+
+  const closeEditWorkspace = useCallback((): void => {
+    if (updateSlotsMutation.isPending) {
+      return;
+    }
+    setEditingScript(null);
+    setEditSlots([]);
+    setError(null);
+  }, [updateSlotsMutation.isPending]);
+
+  const workspaceOpen = Boolean(editingScript) || Boolean(initialDocumentId);
+
+  useEffect(() => {
+    if (!workspaceOpen) {
+      return;
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (editingScript) {
+        closeEditWorkspace();
+        return;
+      }
+      closeCreateWorkspace();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [workspaceOpen, editingScript, closeCreateWorkspace, closeEditWorkspace]);
+
   return (
-    <div className="mx-auto max-w-5xl p-8">
+    <div className="w-full px-6 py-8">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Scripts</h1>
@@ -178,7 +304,7 @@ export function ScriptsPage() {
         </div>
       </div>
 
-      {error && !generateScript && !editingScript && (
+      {error && !generateScript && !workspaceOpen && (
         <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
       )}
 
@@ -193,57 +319,39 @@ export function ScriptsPage() {
 
       <div className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
         <h2 className="font-semibold">Create script</h2>
-        <div className="mt-3 space-y-3">
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Script name"
-            className="w-full rounded-lg border border-gray-300 px-3 py-2"
-          />
-          <select
-            value={initialDocumentId}
-            onChange={(e) => {
-              setInitialDocumentId(e.target.value);
-              setCreateSlots([]);
-            }}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2"
-          >
-            <option value="">Select original PDF or JPG from doc/...</option>
-            {(initialDocs?.items ?? []).map((doc) => (
-              <option key={doc.initialDocumentId} value={doc.initialDocumentId}>
-                {doc.name}
-              </option>
-            ))}
-          </select>
-          {initialDocumentId && (
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
-              <h3 className="mb-2 text-sm font-medium text-gray-700">
-                Point to each section. Place Reference boxes where Container, Load #, or other job
-                data should go — you type those values later on the Fill tab. Use Pre-filled for
-                constants such as a company name, MC#, or an X.
-              </h3>
-              <LocalScriptPreview
-                documentId={initialDocumentId}
-                slots={createSlots}
-                onSlotsChange={setCreateSlots}
-              />
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void createMutation.mutateAsync()}
-            disabled={
-              createMutation.isPending ||
-              !name.trim() ||
-              !initialDocumentId ||
-              createSlots.length === 0
-            }
-            className="rounded bg-logistics-500 px-4 py-2 text-sm text-white disabled:opacity-50"
-          >
-            {createMutation.isPending ? "Creating..." : "Create script"}
-          </button>
+        <p className="mt-1 text-sm text-gray-500">
+          Choose a template to open the full-screen field editor.
+        </p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="min-w-[12rem] flex-1">
+            <span className="mb-1 block text-xs font-medium text-gray-500">Script name</span>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Script name"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2"
+            />
+          </label>
+          <label className="min-w-[16rem] flex-1">
+            <span className="mb-1 block text-xs font-medium text-gray-500">Template</span>
+            <select
+              value={initialDocumentId}
+              onChange={(e) => {
+                setInitialDocumentId(e.target.value);
+                setCreateSlots([]);
+                setError(null);
+              }}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2"
+            >
+              <option value="">Select original PDF or JPG from doc/...</option>
+              {(initialDocs?.items ?? []).map((doc) => (
+                <option key={doc.initialDocumentId} value={doc.initialDocumentId}>
+                  {doc.name}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </div>
 
@@ -349,46 +457,57 @@ export function ScriptsPage() {
         />
       )}
 
+      {initialDocumentId && !editingScript && (
+        <ScriptWorkspaceShell
+          title="Create script"
+          subtitle={`${
+            initialDocMap.get(initialDocumentId)?.name ?? "Template"
+          } — drag on the document to place fields.`}
+          error={error}
+          headerExtra={
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Script name"
+              className="mt-2 w-full max-w-md rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          }
+          closeLabel="Back"
+          onClose={closeCreateWorkspace}
+          actionLabel="Create script"
+          actionBusyLabel="Creating..."
+          actionPending={createMutation.isPending}
+          actionDisabled={!name.trim() || createSlots.length === 0}
+          onAction={() => void createMutation.mutateAsync()}
+        >
+          <LocalScriptPreview
+            documentId={initialDocumentId}
+            slots={createSlots}
+            onSlotsChange={setCreateSlots}
+            fillHeight
+          />
+        </ScriptWorkspaceShell>
+      )}
+
       {editingScript && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
-            <h2 className="text-lg font-semibold">Edit fields — {editingScript.name}</h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Zoom, drag boxes to move them, and use Field options to change the reference or driver.
-            </p>
-            {error && (
-              <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
-            )}
-            <div className="mt-4">
-              <LocalScriptPreview
-                documentId={editingScript.initialDocumentId}
-                slots={editSlots}
-                onSlotsChange={setEditSlots}
-              />
-            </div>
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingScript(null);
-                  setEditSlots([]);
-                  setError(null);
-                }}
-                className="flex-1 rounded-lg border border-gray-300 py-2 text-gray-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void updateSlotsMutation.mutateAsync()}
-                disabled={updateSlotsMutation.isPending}
-                className="flex-1 rounded-lg bg-logistics-500 py-2 text-white disabled:opacity-50"
-              >
-                {updateSlotsMutation.isPending ? "Saving..." : "Save markers"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ScriptWorkspaceShell
+          title={`Edit fields — ${editingScript.name}`}
+          subtitle="Zoom, drag boxes to move them, and use Field options to change the reference or driver."
+          error={error}
+          closeLabel="Cancel"
+          onClose={closeEditWorkspace}
+          actionLabel="Save markers"
+          actionPending={updateSlotsMutation.isPending}
+          onAction={() => void updateSlotsMutation.mutateAsync()}
+        >
+          <LocalScriptPreview
+            documentId={editingScript.initialDocumentId}
+            slots={editSlots}
+            onSlotsChange={setEditSlots}
+            fillHeight
+          />
+        </ScriptWorkspaceShell>
       )}
     </div>
   );

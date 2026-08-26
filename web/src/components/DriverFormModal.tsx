@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DriverProfile } from "@logistic-pdf/shared-types";
 import { useLocalDrivers } from "../context/LocalDriverContext";
+import { driverNameParts, joinDriverName } from "../lib/driver-name";
 import { LOCAL_ACTOR } from "../lib/local-actor";
 import { normalizePhoneNumber } from "../lib/phone-utils";
 import { DriverAssetsEditor } from "./DriverAssetsEditor";
@@ -13,24 +14,12 @@ interface DriverFormModalProps {
   onSaved?: () => void;
 }
 
-function splitName(name: string): { firstName: string; lastName: string } {
-  const trimmed = name.trim();
-  const spaceIndex = trimmed.indexOf(" ");
-  if (spaceIndex === -1) {
-    return { firstName: trimmed, lastName: "" };
-  }
-  return {
-    firstName: trimmed.slice(0, spaceIndex),
-    lastName: trimmed.slice(spaceIndex + 1).trim(),
-  };
-}
-
-function buildDisplayName(driver?: DriverProfile): string {
+function nameStateFromDriver(driver?: DriverProfile): { firstName: string; lastName: string } {
   if (!driver) {
-    return "";
+    return { firstName: "", lastName: "" };
   }
-  const fromParts = `${driver.firstName ?? ""} ${driver.lastName ?? ""}`.trim();
-  return fromParts || driver.name;
+  const names = driverNameParts(driver);
+  return { firstName: names.firstName, lastName: names.lastName };
 }
 
 function RequiredLabel({ children }: { children: string }) {
@@ -51,10 +40,12 @@ export function DriverFormModal({
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState<"add" | "edit">(mode);
   const isAdd = phase === "add";
+  const initialNames = nameStateFromDriver(driver);
 
   const [phoneNumber, setPhoneNumber] = useState(driver?.phoneNumber ?? "");
   const [driverNumber, setDriverNumber] = useState(driver?.driverNumber ?? "");
-  const [name, setName] = useState(buildDisplayName(driver));
+  const [firstName, setFirstName] = useState(initialNames.firstName);
+  const [lastName, setLastName] = useState(initialNames.lastName);
   const [truckNumber, setTruckNumber] = useState(driver?.truckNumber ?? "");
   const [truckPlate, setTruckPlate] = useState(driver?.truckPlate ?? "");
   const [partnerNumber, setPartnerNumber] = useState(driver?.partnerNumber ?? "");
@@ -67,6 +58,17 @@ export function DriverFormModal({
     void queryClient.invalidateQueries({ queryKey: ["local-drivers"] });
   };
 
+  const applyProfile = (profile: DriverProfile): void => {
+    const names = driverNameParts(profile);
+    setPhoneNumber(profile.phoneNumber);
+    setDriverNumber(profile.driverNumber ?? "");
+    setFirstName(names.firstName);
+    setLastName(names.lastName);
+    setTruckNumber(profile.truckNumber ?? "");
+    setTruckPlate(profile.truckPlate ?? "");
+    setPartnerNumber(profile.partnerNumber ?? "");
+  };
+
   const validateFields = (): { firstName: string; lastName: string; normalizedPhone: string } => {
     if (isAdd && !phoneNumber.trim()) {
       throw new Error("Phone number is required");
@@ -74,8 +76,11 @@ export function DriverFormModal({
     if (!driverNumber.trim()) {
       throw new Error("Driver number is required");
     }
-    if (!name.trim()) {
-      throw new Error("Name is required");
+    if (!firstName.trim()) {
+      throw new Error("First name is required");
+    }
+    if (!lastName.trim()) {
+      throw new Error("Last name is required");
     }
 
     let normalizedPhone = phoneNumber.trim();
@@ -83,12 +88,16 @@ export function DriverFormModal({
       normalizedPhone = normalizePhoneNumber(phoneNumber);
     }
 
-    return { ...splitName(name), normalizedPhone };
+    return {
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      normalizedPhone,
+    };
   };
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const { firstName, lastName, normalizedPhone } = validateFields();
+      const { firstName: nextFirst, lastName: nextLast, normalizedPhone } = validateFields();
       const truckPayload = {
         truckNumber: truckNumber.trim() || undefined,
         truckPlate: truckPlate.trim() || undefined,
@@ -100,9 +109,9 @@ export function DriverFormModal({
           {
             phoneNumber: normalizedPhone,
             driverNumber: driverNumber.trim(),
-            name: name.trim(),
-            firstName,
-            lastName,
+            name: joinDriverName(nextFirst, nextLast),
+            firstName: nextFirst,
+            lastName: nextLast,
             ...truckPayload,
           },
           LOCAL_ACTOR,
@@ -112,8 +121,8 @@ export function DriverFormModal({
 
       return store.updateDriver(editedDriver?.phoneNumber ?? driver!.phoneNumber, {
         driverNumber: driverNumber.trim(),
-        firstName,
-        lastName,
+        firstName: nextFirst,
+        lastName: nextLast,
         ...truckPayload,
       });
     },
@@ -124,12 +133,7 @@ export function DriverFormModal({
       if (isAdd) {
         setPhase("edit");
         setEditedDriver(profile);
-        setPhoneNumber(profile.phoneNumber);
-        setDriverNumber(profile.driverNumber ?? "");
-        setName(buildDisplayName(profile));
-        setTruckNumber(profile.truckNumber ?? "");
-        setTruckPlate(profile.truckPlate ?? "");
-        setPartnerNumber(profile.partnerNumber ?? "");
+        applyProfile(profile);
         setAddedNotice("Driver added. Use the buttons below to save initials and signatures.");
         setError(null);
         return;
@@ -147,10 +151,11 @@ export function DriverFormModal({
     },
   });
 
-  const displayName = name.trim() || "Driver";
+  const displayName = joinDriverName(firstName, lastName, "Driver");
   const canSave =
     driverNumber.trim().length > 0 &&
-    name.trim().length > 0 &&
+    firstName.trim().length > 0 &&
+    lastName.trim().length > 0 &&
     (!isAdd || phoneNumber.trim().length > 0);
 
   return (
@@ -197,17 +202,28 @@ export function DriverFormModal({
             />
           </label>
 
-          <label className="block">
-            <RequiredLabel>Name</RequiredLabel>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="First and last name"
-              required
-              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
-            />
-          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <RequiredLabel>First name</RequiredLabel>
+              <input
+                type="text"
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                required
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+              />
+            </label>
+            <label className="block">
+              <RequiredLabel>Last name</RequiredLabel>
+              <input
+                type="text"
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                required
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+              />
+            </label>
+          </div>
 
           <div className="grid grid-cols-3 gap-3">
             <label className="block">

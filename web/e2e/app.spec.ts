@@ -200,6 +200,7 @@ test("fill sheet columns follow the chosen script and accept spreadsheet paste",
   await expect(page.getByLabel("Script").locator("option", { hasText: "BOL" })).toHaveCount(1);
   await page.getByLabel("Script").selectOption({ label: "BOL" });
   await expect(page.getByRole("button", { name: "Add row" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete" }).first()).toBeVisible();
   await expect(page.getByText("Driver 1 Driver #", { exact: true })).toBeVisible();
   await expect(page.getByText("Driver 1 Name", { exact: true })).toBeVisible();
   await expect(page.getByText("Driver 1 Phone", { exact: true })).toBeVisible();
@@ -233,7 +234,8 @@ test("drivers page imports csv into Driver.ohho96", async ({ page }) => {
     ),
   });
 
-  await expect(page.getByText("Ann Driver")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Ann", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Driver", exact: true })).toBeVisible();
   await expect(page.getByText(/Saved to Driver\.ohho96/)).toBeVisible();
 });
 

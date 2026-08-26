@@ -25,7 +25,8 @@ export function DriversTable({ drivers, onEdit }: DriversTableProps) {
         <thead className="bg-gray-50 text-xs uppercase text-gray-500">
           <tr>
             <th className="px-3 py-2 font-medium">Driver #</th>
-            <th className="px-3 py-2 font-medium">Name</th>
+            <th className="px-3 py-2 font-medium">First name</th>
+            <th className="px-3 py-2 font-medium">Last name</th>
             <th className="px-3 py-2 font-medium">Phone</th>
             <th className="px-3 py-2 font-medium">Truck #</th>
             <th className="px-3 py-2 font-medium">Plate</th>
@@ -41,7 +42,8 @@ export function DriversTable({ drivers, onEdit }: DriversTableProps) {
               onClick={() => onEdit(driver)}
             >
               <td className="px-3 py-2">{cell(driver.driverNumber)}</td>
-              <td className="px-3 py-2 font-medium">{cell(driver.name)}</td>
+              <td className="px-3 py-2 font-medium">{cell(driver.firstName)}</td>
+              <td className="px-3 py-2 font-medium">{cell(driver.lastName)}</td>
               <td className="px-3 py-2">{cell(driver.phoneNumber)}</td>
               <td className="px-3 py-2">{cell(driver.truckNumber)}</td>
               <td className="px-3 py-2">{cell(driver.truckPlate)}</td>

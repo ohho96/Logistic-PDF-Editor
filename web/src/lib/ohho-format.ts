@@ -1,4 +1,5 @@
 import type { DriverAsset, DriverProfile, DriverRecord } from "@logistic-pdf/shared-types";
+import { driverNameParts } from "./driver-name";
 
 export const OHHO_FILE_VERSION = 1;
 export const OHHO_APP_FOLDER_NAME = "ohho96";
@@ -160,8 +161,7 @@ export function serializeOhhoFile(file: OhhoDriverFile): string {
 }
 
 function buildDriverName(driver: OhhoStoredDriver): string {
-  const fromParts = `${driver.firstName ?? ""} ${driver.lastName ?? ""}`.trim();
-  return fromParts || driver.name;
+  return driverNameParts(driver).name;
 }
 
 export function storedDriverToRecord(driver: OhhoStoredDriver): DriverRecord {
@@ -186,14 +186,15 @@ export function storedDriverToRecord(driver: OhhoStoredDriver): DriverRecord {
   });
 
   const initialsAsset = assets.find((asset) => asset.kind === "initials");
+  const names = driverNameParts(driver);
 
   return {
     phoneNumber: driver.phoneNumber,
     userId: driver.userId,
     driverNumber: driver.driverNumber,
-    firstName: driver.firstName,
-    lastName: driver.lastName,
-    name: buildDriverName(driver),
+    firstName: names.firstName,
+    lastName: names.lastName,
+    name: names.name,
     truckNumber: driver.truckNumber,
     truckPlate: driver.truckPlate,
     partnerNumber: driver.partnerNumber,

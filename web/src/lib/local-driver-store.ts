@@ -5,6 +5,7 @@ import type {
   UpdateDriverRequest,
 } from "@logistic-pdf/shared-types";
 import { normalizePhoneNumber } from "./phone-utils";
+import { joinDriverName } from "./driver-name";
 import {
   gridFromDriverSpreadsheet,
   mergeImportedDrivers,
@@ -490,7 +491,7 @@ export class LocalDriverStore {
       driverNumber: input.driverNumber,
       firstName: input.firstName,
       lastName: input.lastName,
-      name: `${input.firstName} ${input.lastName}`.trim() || input.name || phoneNumber,
+      name: joinDriverName(input.firstName, input.lastName, input.name ?? phoneNumber),
       truckNumber: input.truckNumber,
       truckPlate: input.truckPlate,
       partnerNumber: input.partnerNumber,
@@ -525,7 +526,7 @@ export class LocalDriverStore {
       driver.lastName = update.lastName;
     }
     if (update.firstName !== undefined || update.lastName !== undefined) {
-      driver.name = `${driver.firstName ?? ""} ${driver.lastName ?? ""}`.trim() || driver.name;
+      driver.name = joinDriverName(driver.firstName, driver.lastName, driver.name);
     }
     if (update.truckNumber !== undefined) {
       driver.truckNumber = update.truckNumber;

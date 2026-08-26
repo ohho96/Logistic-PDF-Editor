@@ -9,6 +9,7 @@ import {
   createFillSheetRow,
   fillSheetRowError,
   parseSpreadsheetText,
+  removeFillSheetRow,
 } from "./fill-rows";
 
 function slot(
@@ -20,10 +21,13 @@ function slot(
 }
 
 function driver(name: string, phoneNumber: string, truckPlate: string): DriverRecord {
+  const spaceIndex = name.indexOf(" ");
   return {
     phoneNumber,
     userId: phoneNumber,
     name,
+    firstName: spaceIndex === -1 ? name : name.slice(0, spaceIndex),
+    lastName: spaceIndex === -1 ? "" : name.slice(spaceIndex + 1),
     truckPlate,
     truckNumber: "101",
     driverNumber: "44",
@@ -54,6 +58,15 @@ describe("fill sheet", () => {
   const plateKey = columns.find((column) => column.kind === "truckPlate")?.key ?? "";
   const dateKey = columns.find((column) => column.kind === "date")?.key ?? "";
   const referenceKey = columns.find((column) => column.kind === "reference")?.key ?? "";
+
+  it("deletes a fill row and keeps one blank row when the last is removed", () => {
+    const first = createFillSheetRow(columns);
+    const second = createFillSheetRow(columns);
+    expect(removeFillSheetRow([first, second], first.id, columns)).toEqual([second]);
+    const lastRemoved = removeFillSheetRow([second], second.id, columns);
+    expect(lastRemoved).toHaveLength(1);
+    expect(lastRemoved[0]?.id).not.toBe(second.id);
+  });
 
   it("creates one column per script input", () => {
     expect(columns.map((column) => column.title)).toEqual([
@@ -103,6 +116,27 @@ describe("fill sheet", () => {
       drivers: [],
     });
     expect(next[1]?.values[referenceKey]).toBe("LOAD-22");
+  });
+
+  it("fills first and last name columns from Drivers", () => {
+    const splitScript: SigningScript = {
+      ...script,
+      slots: [slot("firstName", "f0", 1), slot("lastName", "l0", 1)],
+    };
+    const cols = columnsForScript(splitScript);
+    const numberKey = cols.find((column) => column.kind === "driverNumber")?.key ?? "";
+    const firstKey = cols.find((column) => column.kind === "firstName")?.key ?? "";
+    const lastKey = cols.find((column) => column.kind === "lastName")?.key ?? "";
+    const values = applyDriverPrefill(cols, { [numberKey]: "44" }, [
+      driver("Ann Driver", "+15555550100", "ABC1234"),
+    ]);
+    expect(cols.map((column) => column.title)).toEqual([
+      "Driver 1 Driver #",
+      "Driver 1 First name",
+      "Driver 1 Last name",
+    ]);
+    expect(values[firstKey]).toBe("Ann");
+    expect(values[lastKey]).toBe("Driver");
   });
 
   it("fills blank driver columns from Drivers when a driver number matches", () => {

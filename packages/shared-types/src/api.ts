@@ -63,6 +63,8 @@ export type ScriptSlotKind =
   | "signature"
   | "initials"
   | "name"
+  | "firstName"
+  | "lastName"
   | "date"
   | "reference"
   | "phone"

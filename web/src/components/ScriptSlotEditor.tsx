@@ -24,6 +24,7 @@ interface ScriptSlotEditorProps {
   contentType?: string;
   slots: ScriptSlot[];
   onSlotsChange: (slots: ScriptSlot[]) => void;
+  fillHeight?: boolean;
 }
 
 const RENDER_SCALE = 1.2;
@@ -65,6 +66,7 @@ export function ScriptSlotEditor({
   contentType,
   slots,
   onSlotsChange,
+  fillHeight = false,
 }: ScriptSlotEditorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -328,12 +330,16 @@ export function ScriptSlotEditor({
   }
 
   if (!previewReady) {
-    return <p className="text-sm text-gray-500">Loading preview...</p>;
+    return (
+      <div className={fillHeight ? "flex h-full min-h-0 items-center justify-center" : undefined}>
+        <p className="text-sm text-gray-500">Loading preview...</p>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className={fillHeight ? "flex h-full min-h-0 flex-col gap-3" : "flex flex-col gap-3"}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <span className="text-sm font-medium text-gray-700">Place a field:</span>
         {SCRIPT_FIELD_TOOLS.map((tool) => (
           <button
@@ -343,7 +349,7 @@ export function ScriptSlotEditor({
               setMarkKind(tool.kind);
               setPlaceDriver(defaultDriverForKind(tool.kind));
             }}
-            className={`rounded px-3 py-1 text-xs font-medium ${
+            className={`rounded px-2.5 py-1 text-xs font-medium ${
               markKind === tool.kind ? tool.activeClass : tool.idleClass
             }`}
           >
@@ -352,7 +358,7 @@ export function ScriptSlotEditor({
         ))}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 text-sm">
+      <div className="flex shrink-0 flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 text-sm">
         <label>
           <span className="block text-xs font-medium text-gray-500">Driver</span>
           <select
@@ -397,13 +403,13 @@ export function ScriptSlotEditor({
         )}
       </div>
       {markKind === "prefill" && (
-        <p className="text-xs text-gray-500">
+        <p className="shrink-0 text-xs text-gray-500">
           Pre-filled boxes are stamped on every Fill and do not appear as Fill columns. Turn Repeat
           off to place different constants.
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 text-sm">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 text-sm">
         <button
           type="button"
           onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
@@ -453,148 +459,164 @@ export function ScriptSlotEditor({
       </div>
 
       <div
-        ref={scrollerRef}
-        className="overflow-auto rounded-lg border border-gray-200 bg-gray-100 p-4"
+        className={`flex min-h-0 flex-col gap-3 lg:flex-row ${
+          fillHeight ? "flex-1 overflow-y-auto lg:overflow-hidden" : ""
+        }`}
       >
         <div
-          ref={surfaceRef}
-          className="relative inline-block touch-none"
-          style={{ cursor: "crosshair" }}
-          onPointerDown={(e) => {
-            if (e.button !== 0) {
-              return;
-            }
-            e.preventDefault();
-            surfaceRef.current?.setPointerCapture(e.pointerId);
-            handlePointerDown(e.clientX, e.clientY);
-          }}
-          onPointerMove={(e) => handlePointerMove(e.clientX, e.clientY)}
-          onPointerUp={(e) => {
-            handlePointerUp(e.clientX, e.clientY);
-            if (surfaceRef.current?.hasPointerCapture(e.pointerId)) {
-              surfaceRef.current.releasePointerCapture(e.pointerId);
-            }
-          }}
-          onPointerCancel={(e) => {
-            handlePointerUp(e.clientX, e.clientY);
-            if (surfaceRef.current?.hasPointerCapture(e.pointerId)) {
-              surfaceRef.current.releasePointerCapture(e.pointerId);
-            }
-          }}
+          ref={scrollerRef}
+          className={`overflow-auto rounded-lg border border-gray-200 bg-gray-100 p-4 ${
+            fillHeight ? "min-h-[50vh] flex-1 lg:min-h-0" : "min-h-[70vh]"
+          }`}
         >
-          <canvas ref={canvasRef} className="pointer-events-none shadow" />
-          <SignFillFrameLayer>
-            {pageSlots.map((slot) => (
-              <SignFillFrame
-                key={slot.id}
-                kind={slot.kind}
-                rect={slot}
-                scale={zoom}
-                label={slotDisplayLabel(slot)}
-                variant="empty"
-                highlighted={slot.id === selectedId}
-                className="cursor-move"
-                onPointerDown={(event) => startMove(event, slot)}
-                onRemove={() => removeSlot(slot.id)}
-              />
-            ))}
-            {previewRect && (
-              <SignFillFrame
-                kind={markKind}
-                rect={previewRect}
-                scale={zoom}
-                label={placementLabel(markKind, driverForPlace(placeDriver))}
-                variant="preview"
-              />
-            )}
-          </SignFillFrameLayer>
-        </div>
-      </div>
-
-      {selected && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
-          <p className="font-medium text-blue-900">Field options</p>
-          <div className="mt-2 flex flex-wrap items-end gap-3">
-            <label>
-              <span className="block text-xs text-blue-800">Driver</span>
-              <select
-                value={selected.driverIndex ?? 0}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  const next = slotsRef.current.map((slot): ScriptSlot => {
-                    if (slot.id !== selected.id) {
-                      return slot;
-                    }
-                    if (raw === "0") {
-                      const { driverIndex: _removed, ...rest } = slot;
-                      return {
-                        ...rest,
-                        label: placementLabel(slot.kind, undefined),
-                      };
-                    }
-                    const driverIndex: 1 | 2 = raw === "2" ? 2 : 1;
-                    return {
-                      ...slot,
-                      driverIndex,
-                      label: placementLabel(slot.kind, driverIndex),
-                    };
-                  });
-                  slotsRef.current = next;
-                  onSlotsChange(next);
-                }}
-                className="mt-1 rounded border border-blue-200 px-2 py-1"
-              >
-                <option value={1}>Driver 1</option>
-                <option value={2}>Driver 2</option>
-                <option value={0}>Shared</option>
-              </select>
-            </label>
-            {selected.kind === "prefill" && (
-              <label className="min-w-[16rem] flex-1">
-                <span className="block text-xs text-blue-800">Pre-filled value</span>
-                <input
-                  type="text"
-                  value={selected.prefill ?? ""}
-                  onChange={(e) => applyPrefill(selected.id, e.target.value)}
-                  placeholder="Stamped on every fill"
-                  className="mt-1 w-full rounded border border-blue-200 px-2 py-1"
+          <div
+            ref={surfaceRef}
+            className="relative inline-block touch-none"
+            style={{ cursor: "crosshair" }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) {
+                return;
+              }
+              e.preventDefault();
+              surfaceRef.current?.setPointerCapture(e.pointerId);
+              handlePointerDown(e.clientX, e.clientY);
+            }}
+            onPointerMove={(e) => handlePointerMove(e.clientX, e.clientY)}
+            onPointerUp={(e) => {
+              handlePointerUp(e.clientX, e.clientY);
+              if (surfaceRef.current?.hasPointerCapture(e.pointerId)) {
+                surfaceRef.current.releasePointerCapture(e.pointerId);
+              }
+            }}
+            onPointerCancel={(e) => {
+              handlePointerUp(e.clientX, e.clientY);
+              if (surfaceRef.current?.hasPointerCapture(e.pointerId)) {
+                surfaceRef.current.releasePointerCapture(e.pointerId);
+              }
+            }}
+          >
+            <canvas ref={canvasRef} className="pointer-events-none shadow" />
+            <SignFillFrameLayer>
+              {pageSlots.map((slot) => (
+                <SignFillFrame
+                  key={slot.id}
+                  kind={slot.kind}
+                  rect={slot}
+                  scale={zoom}
+                  label={slotDisplayLabel(slot)}
+                  variant="empty"
+                  highlighted={slot.id === selectedId}
+                  className="cursor-move"
+                  onPointerDown={(event) => startMove(event, slot)}
+                  onRemove={() => removeSlot(slot.id)}
                 />
-              </label>
-            )}
-            <button
-              type="button"
-              onClick={() => removeSlot(selected.id)}
-              className="rounded bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700"
-            >
-              Delete
-            </button>
+              ))}
+              {previewRect && (
+                <SignFillFrame
+                  kind={markKind}
+                  rect={previewRect}
+                  scale={zoom}
+                  label={placementLabel(markKind, driverForPlace(placeDriver))}
+                  variant="preview"
+                />
+              )}
+            </SignFillFrameLayer>
           </div>
         </div>
-      )}
 
-      {slots.length > 0 && (
-        <ul className="space-y-1 text-xs text-gray-600">
-          {slots.map((slot) => (
-            <li key={slot.id}>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedId(slot.id);
-                  setCurrentPage(slot.page);
-                }}
-                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left ${
-                  slot.id === selectedId ? "bg-blue-100" : "bg-gray-50"
-                }`}
-              >
-                <span>
-                  {slotDisplayLabel(slot)} · page {slot.page}
-                </span>
-                <span className="text-gray-400">{scriptFieldLabel(slot.kind)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+        <aside className="flex w-full shrink-0 flex-col gap-3 lg:h-full lg:min-h-0 lg:w-80 lg:overflow-y-auto">
+          {selected ? (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+              <p className="font-medium text-blue-900">Field options</p>
+              <div className="mt-2 flex flex-wrap items-end gap-3">
+                <label>
+                  <span className="block text-xs text-blue-800">Driver</span>
+                  <select
+                    value={selected.driverIndex ?? 0}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const next = slotsRef.current.map((slot): ScriptSlot => {
+                        if (slot.id !== selected.id) {
+                          return slot;
+                        }
+                        if (raw === "0") {
+                          const { driverIndex: _removed, ...rest } = slot;
+                          return {
+                            ...rest,
+                            label: placementLabel(slot.kind, undefined),
+                          };
+                        }
+                        const driverIndex: 1 | 2 = raw === "2" ? 2 : 1;
+                        return {
+                          ...slot,
+                          driverIndex,
+                          label: placementLabel(slot.kind, driverIndex),
+                        };
+                      });
+                      slotsRef.current = next;
+                      onSlotsChange(next);
+                    }}
+                    className="mt-1 rounded border border-blue-200 px-2 py-1"
+                  >
+                    <option value={1}>Driver 1</option>
+                    <option value={2}>Driver 2</option>
+                    <option value={0}>Shared</option>
+                  </select>
+                </label>
+                {selected.kind === "prefill" && (
+                  <label className="min-w-[12rem] flex-1">
+                    <span className="block text-xs text-blue-800">Pre-filled value</span>
+                    <input
+                      type="text"
+                      value={selected.prefill ?? ""}
+                      onChange={(e) => applyPrefill(selected.id, e.target.value)}
+                      placeholder="Stamped on every fill"
+                      className="mt-1 w-full rounded border border-blue-200 px-2 py-1"
+                    />
+                  </label>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeSlot(selected.id)}
+                  className="rounded bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-3 text-sm text-gray-500">
+              Click a placed box or a field in the list to edit it.
+            </div>
+          )}
+
+          {slots.length > 0 ? (
+            <ul className="min-h-0 space-y-1 overflow-y-auto text-xs text-gray-600">
+              {slots.map((slot) => (
+                <li key={slot.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(slot.id);
+                      setCurrentPage(slot.page);
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left ${
+                      slot.id === selectedId ? "bg-blue-100" : "bg-gray-50"
+                    }`}
+                  >
+                    <span>
+                      {slotDisplayLabel(slot)} · page {slot.page}
+                    </span>
+                    <span className="text-gray-400">{scriptFieldLabel(slot.kind)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-gray-500">No fields yet. Drag on the document to place one.</p>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

@@ -219,7 +219,7 @@ export function FillPage() {
   };
 
   return (
-    <div className={`mx-auto p-8 ${preview ? "max-w-7xl" : "max-w-6xl"}`}>
+    <div className="w-full px-6 py-8">
       <h1 className="text-2xl font-bold">Fill</h1>
       <p className="mt-1 text-sm text-gray-600">
         Choose a script, then type or paste rows from Excel or Google Sheets. Keep name, phone, and
@@ -229,9 +229,13 @@ export function FillPage() {
       </p>
 
       <div
-        className={`mt-6 ${preview ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]" : ""}`}
+        className={`mt-6 ${
+          preview
+            ? "grid items-start gap-6 xl:grid-cols-[minmax(40rem,1fr)_minmax(20rem,24rem)]"
+            : ""
+        }`}
       >
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {error && (
             <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
           )}
@@ -324,7 +328,7 @@ export function FillPage() {
           )}
 
           {script && columns.length > 0 && (
-            <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+            <div className="min-w-0 overflow-x-auto rounded-xl border border-gray-200 bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
                 <div>
                   <h2 className="font-semibold">{script.name}</h2>

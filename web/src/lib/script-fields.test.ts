@@ -30,6 +30,26 @@ describe("script generate names", () => {
     ).toBe("Jane Driver");
   });
 
+  it("prefills first and last name from stored parts", () => {
+    const driver = {
+      name: "Jane Driver",
+      firstName: "Jane",
+      lastName: "Driver",
+      phoneNumber: "+15555550100",
+    };
+    expect(defaultSlotValue("firstName", driver)).toBe("Jane");
+    expect(defaultSlotValue("lastName", driver)).toBe("Driver");
+  });
+
+  it("splits a combined name when first and last are missing", () => {
+    const driver = {
+      name: "Jane Driver",
+      phoneNumber: "+15555550100",
+    };
+    expect(defaultSlotValue("firstName", driver)).toBe("Jane");
+    expect(defaultSlotValue("lastName", driver)).toBe("Driver");
+  });
+
   it("puts table keywords into the download file name", () => {
     const slots = [slot("name", "n"), slot("driverNumber", "d"), slot("signature", "s")];
     const fileName = generatedFileName(
@@ -45,6 +65,23 @@ describe("script generate names", () => {
     const slots = [slot("reference", "r"), slot("signature", "s")];
     const fileName = generatedFileName("DCL", slots, { r: "LOAD-99", s: "Jane" }, "pdf");
     expect(fileName).toBe("DCL-LOAD-99.pdf");
+  });
+
+  it("omits date values from the download file name", () => {
+    const slots = [slot("name", "n"), slot("date", "d"), slot("reference", "r")];
+    const fileName = generatedFileName(
+      "BOL",
+      slots,
+      { n: "Jane Driver", d: "08/25/2026", r: "LOAD-9" },
+      "pdf",
+    );
+    expect(fileName).toBe("BOL-LOAD-9-Jane-Driver.pdf");
+  });
+
+  it("does not fall back to a date when no other keywords exist", () => {
+    const slots = [slot("date", "d"), slot("signature", "s")];
+    const fileName = generatedFileName("BOL", slots, { d: "08/25/2026", s: "Jane" }, "pdf");
+    expect(fileName).toBe("BOL.pdf");
   });
 });
 

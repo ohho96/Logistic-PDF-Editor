@@ -42,6 +42,10 @@ function frameColors(kind: SignFillFrameKind): {
       return { border: "border-amber-500", bg: "bg-amber-500/10", text: "text-amber-900", hint };
     case "name":
       return { border: "border-emerald-500", bg: "bg-emerald-500/10", text: "text-emerald-900", hint };
+    case "firstName":
+      return { border: "border-lime-600", bg: "bg-lime-500/10", text: "text-lime-900", hint };
+    case "lastName":
+      return { border: "border-green-600", bg: "bg-green-500/10", text: "text-green-900", hint };
     case "date":
       return { border: "border-violet-500", bg: "bg-violet-500/10", text: "text-violet-900", hint };
     case "reference":
