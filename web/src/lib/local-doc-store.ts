@@ -15,7 +15,8 @@ import {
   getOhhoWorkspace,
   listDirectoryNames,
   readBinaryFile,
-  readTextFile,
+  firstParsableText,
+  readTextFilePair,
   removeFile,
   writeBinaryFile,
   writeTextFile,
@@ -61,18 +62,9 @@ export class LocalDocStore {
   async reload(): Promise<void> {
     this.revokeObjectUrls();
     const { root } = getOhhoWorkspace();
-    const raw = await readTextFile(root, OHHO_DOC_CATALOG_FILENAME);
-    if (!raw) {
-      this.catalog = createEmptyDocCatalog();
-      await this.persistCatalog();
-      this.notify();
-      return;
-    }
-    try {
-      this.catalog = parseDocCatalog(raw);
-    } catch {
-      this.catalog = createEmptyDocCatalog();
-    }
+    const { main, tmp } = await readTextFilePair(root, OHHO_DOC_CATALOG_FILENAME);
+    this.catalog =
+      firstParsableText([main, tmp], parseDocCatalog) ?? createEmptyDocCatalog();
     this.notify();
   }
 

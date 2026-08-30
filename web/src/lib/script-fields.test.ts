@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { ScriptSlot } from "@logistic-pdf/shared-types";
 import {
+  SCRIPT_FIELD_TOOLS,
   defaultGroupValues,
+  defaultPersonForKind,
   defaultSlotValue,
   expandGroupValues,
   generatedFileName,
   groupSlotsForFill,
   groupSlotsForInput,
   initialsFromName,
+  scriptFieldLabel,
+  scriptInputPlaceholder,
   slotDisplayLabel,
   slotsForDriverCount,
 } from "./script-fields";
@@ -16,9 +20,37 @@ function slot(kind: ScriptSlot["kind"], id: string): ScriptSlot {
   return { id, kind, page: 1, x: 0, y: 0, width: 80, height: 24 };
 }
 
+describe("place a field tools", () => {
+  it("offers Location and Other, and omits Partner #", () => {
+    const kinds = SCRIPT_FIELD_TOOLS.map((tool) => tool.kind);
+    expect(kinds).toContain("location");
+    expect(kinds).toContain("text");
+    expect(kinds).not.toContain("partnerNumber");
+    expect(scriptFieldLabel("location")).toBe("Location");
+    expect(scriptFieldLabel("text")).toBe("Other");
+    expect(defaultPersonForKind("location")).toBe("office");
+    expect(defaultPersonForKind("text")).toBe("office");
+    expect(scriptInputPlaceholder("location")).toBe("City, yard, address, …");
+    expect(scriptInputPlaceholder("text")).toBe("Enter value");
+  });
+});
+
 describe("script generate names", () => {
   it("builds initials from a full name", () => {
     expect(initialsFromName("Jane Q Driver")).toBe("JQD");
+  });
+
+  it("prefills signature and initials from the first first and last names", () => {
+    const driver = {
+      name: "Maria Elena Garcia Lopez",
+      firstName: "Maria Elena",
+      lastName: "Garcia Lopez",
+      phoneNumber: "+15555550100",
+      initials: "MELGL",
+    };
+    expect(defaultSlotValue("signature", driver)).toBe("Maria Garcia");
+    expect(defaultSlotValue("initials", driver)).toBe("MG");
+    expect(defaultSlotValue("name", driver)).toBe("Maria Elena Garcia Lopez");
   });
 
   it("prefills signature from the driver name", () => {
@@ -67,6 +99,17 @@ describe("script generate names", () => {
     expect(fileName).toBe("DCL-LOAD-99.pdf");
   });
 
+  it("puts generate-time location and other values into the download file name", () => {
+    const slots = [slot("location", "l"), slot("text", "t")];
+    const fileName = generatedFileName(
+      "BOL",
+      slots,
+      { l: "Long Beach", t: "Gate 3" },
+      "pdf",
+    );
+    expect(fileName).toBe("BOL-Long-Beach-Gate-3.pdf");
+  });
+
   it("omits date values from the download file name", () => {
     const slots = [slot("name", "n"), slot("date", "d"), slot("reference", "r")];
     const fileName = generatedFileName(
@@ -111,8 +154,68 @@ describe("script field groups", () => {
     expect(groups).toHaveLength(2);
     expect(groups[0]?.slots).toHaveLength(2);
     expect(slotsForDriverCount(slots, 1)).toHaveLength(2);
+    expect(slotsForDriverCount(slots, 2)).toHaveLength(3);
     expect(expandGroupValues(groups, { [groups[0]!.key]: "JD" })["a"]).toBe("JD");
     expect(expandGroupValues(groups, { [groups[0]!.key]: "JD" })["b"]).toBe("JD");
+  });
+
+  it("labels office and driver 0 fields", () => {
+    expect(slotDisplayLabel(slot("date", "d"))).toBe("Office Date");
+    expect(
+      slotDisplayLabel({
+        id: "s0",
+        kind: "signature",
+        page: 1,
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 24,
+        driverIndex: 0,
+      }),
+    ).toBe("Driver 0 Signature");
+  });
+
+  it("prefills each driver from the matching person", () => {
+    const slots: ScriptSlot[] = [
+      { id: "n0", kind: "name", page: 1, x: 0, y: 0, width: 80, height: 24, driverIndex: 0 },
+      { id: "n1", kind: "name", page: 1, x: 0, y: 20, width: 80, height: 24, driverIndex: 1 },
+      { id: "d", kind: "date", page: 1, x: 0, y: 40, width: 80, height: 24 },
+    ];
+    const groups = groupSlotsForInput(slots);
+    const values = defaultGroupValues(groups, {
+      0: { name: "Zero Driver", phoneNumber: "+15555550000" },
+      1: { name: "One Driver", phoneNumber: "+15555550001" },
+    });
+    const name0 = groups.find((group) => group.driverIndex === 0);
+    const name1 = groups.find((group) => group.driverIndex === 1);
+    expect(name0 && values[name0.key]).toBe("Zero Driver");
+    expect(name1 && values[name1.key]).toBe("One Driver");
+  });
+
+  it("keeps the first N drivers when generating for fewer people", () => {
+    const slots: ScriptSlot[] = [
+      { id: "a", kind: "name", page: 1, x: 0, y: 0, width: 80, height: 24, driverIndex: 0 },
+      { id: "b", kind: "name", page: 1, x: 0, y: 20, width: 80, height: 24, driverIndex: 1 },
+      { id: "c", kind: "name", page: 1, x: 0, y: 40, width: 80, height: 24, driverIndex: 2 },
+      { id: "d", kind: "date", page: 1, x: 0, y: 60, width: 80, height: 24 },
+    ];
+    expect(slotsForDriverCount(slots, 1).map((item) => item.id)).toEqual(["a", "d"]);
+    expect(slotsForDriverCount(slots, 2).map((item) => item.id)).toEqual(["a", "b", "d"]);
+    expect(slotsForDriverCount(slots, 3).map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("exposes location and other as generate-time inputs", () => {
+    const slots: ScriptSlot[] = [
+      { id: "l", kind: "location", page: 1, x: 0, y: 0, width: 80, height: 20 },
+      { id: "t", kind: "text", page: 1, x: 0, y: 30, width: 80, height: 20 },
+    ];
+    const groups = groupSlotsForFill(slots);
+    expect(groups.map((group) => group.kind)).toEqual(["location", "text"]);
+    expect(slotDisplayLabel(slots[0]!)).toBe("Office Location");
+    expect(slotDisplayLabel(slots[1]!)).toBe("Office Other");
+    const values = defaultGroupValues(groups);
+    expect(values[groups[0]!.key]).toBe("");
+    expect(values[groups[1]!.key]).toBe("");
   });
 
   it("groups repeated reference boxes and keeps unique ones separate", () => {

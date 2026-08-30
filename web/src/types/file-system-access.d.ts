@@ -7,6 +7,17 @@ interface FileSystemHandle {
   requestPermission?(descriptor?: FileSystemHandlePermissionDescriptor): Promise<PermissionState>;
 }
 
+interface FileSystemWritableFileStream {
+  write(data: string | Blob | BufferSource): Promise<void>;
+  close(): Promise<void>;
+  abort(): Promise<void>;
+}
+
+interface FileSystemFileHandle {
+  getFile(): Promise<File>;
+  createWritable(): Promise<FileSystemWritableFileStream>;
+}
+
 interface FileSystemDirectoryHandle {
   readonly name: string;
   getDirectoryHandle(

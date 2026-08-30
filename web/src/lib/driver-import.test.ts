@@ -99,11 +99,50 @@ describe("driver spreadsheet import", () => {
     );
     expect(merged.updated).toBe(1);
     expect(merged.added).toBe(0);
+    expect(merged.unchanged).toBe(0);
     expect(merged.drivers[0]?.driverNumber).toBe("99");
     expect(merged.drivers[0]?.name).toBe("Ann Updated");
     expect(merged.drivers[0]?.truckPlate).toBe("NEWPLATE");
     expect(merged.drivers[0]?.assets).toHaveLength(1);
     expect(merged.drivers[0]?.userId).toBe("user-1");
+  });
+
+  it("does not add a second row for the same phone or driver number", () => {
+    const existing = [storedDriver()];
+    const parsed = parseDriverImportGrid([
+      ["phoneNumber", "driverNumber", "firstName", "lastName"],
+      ["5555550100", "44", "Ann", "Driver"],
+      ["5555550199", "44", "Ann", "Driver"],
+    ]);
+    expect(parsed.rows).toHaveLength(1);
+    const merged = mergeImportedDrivers(
+      existing,
+      parsed.rows,
+      "local",
+      "2026-08-23T00:00:00.000Z",
+      () => "new-id",
+    );
+    expect(merged.drivers).toHaveLength(1);
+    expect(merged.added).toBe(0);
+  });
+
+  it("counts an identical import as already present", () => {
+    const existing = [storedDriver({ truckPlate: "ABC1234", truckNumber: "101" })];
+    const parsed = parseDriverImportGrid([
+      ["phoneNumber", "driverNumber", "firstName", "lastName", "truckNumber", "truckPlate"],
+      ["5555550100", "44", "Ann", "Driver", "101", "ABC1234"],
+    ]);
+    const merged = mergeImportedDrivers(
+      existing,
+      parsed.rows,
+      "local",
+      "2026-08-23T00:00:00.000Z",
+      () => "new-id",
+    );
+    expect(merged.updated).toBe(0);
+    expect(merged.added).toBe(0);
+    expect(merged.unchanged).toBe(1);
+    expect(merged.drivers).toHaveLength(1);
   });
 
   it("adds a new driver from an excel workbook", async () => {
@@ -130,6 +169,7 @@ describe("driver spreadsheet import", () => {
       formatDriverImportSummary({
         added: 2,
         updated: 1,
+        unchanged: 0,
         skipped: [{ row: 4, reason: "missing driver number" }],
       }),
     ).toBe("Saved to Driver.ohho96 (added 2, updated 1). Skipped 1: row 4: missing driver number.");

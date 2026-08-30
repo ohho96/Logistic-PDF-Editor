@@ -7,15 +7,23 @@ import {
   clientToPdfCoords,
   dragPreviewRect,
   normalizeDragRect,
+  resizeRect,
+  type ResizeHandle,
 } from "../lib/pdf-coords";
 import {
   SCRIPT_FIELD_TOOLS,
-  defaultDriverForKind,
+  SCRIPT_PEOPLE,
+  defaultPersonForKind,
+  parseScriptPerson,
+  personOptionLabel,
+  personSelectValue,
   placementLabel,
   scriptFieldLabel,
   slotDisplayLabel,
   slotGroupKey,
+  slotPerson,
   slotPrefill,
+  type ScriptSlotPerson,
 } from "../lib/script-fields";
 import { SignFillFrame, SignFillFrameLayer } from "./SignFillFrame";
 
@@ -74,12 +82,19 @@ export function ScriptSlotEditor({
   const slotsRef = useRef(slots);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const movingRef = useRef<{ id: string; offsetX: number; offsetY: number } | null>(null);
+  const resizingRef = useRef<{
+    id: string;
+    handle: ResizeHandle;
+    origin: PdfRect;
+  } | null>(null);
   slotsRef.current = slots;
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [imageReady, setImageReady] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [markKind, setMarkKind] = useState<ScriptSlotKind>("signature");
-  const [placeDriver, setPlaceDriver] = useState<0 | 1 | 2>(1);
+  const [placePerson, setPlacePerson] = useState<ScriptSlotPerson>(() =>
+    defaultPersonForKind("signature"),
+  );
   const [repeatValue, setRepeatValue] = useState(true);
   const [prefillDraft, setPrefillDraft] = useState("");
   const [zoom, setZoom] = useState(1);
@@ -174,17 +189,22 @@ export function ScriptSlotEditor({
     return clientToPdfCoords(clientX, clientY, canvas, RENDER_SCALE);
   }, []);
 
-  const driverForPlace = (driver: 0 | 1 | 2): 1 | 2 | undefined => {
-    if (driver === 1 || driver === 2) {
-      return driver;
-    }
-    return undefined;
-  };
-
   const updateSlot = (slotId: string, patch: Partial<ScriptSlot>): void => {
     const next = slotsRef.current.map((slot) => (slot.id === slotId ? { ...slot, ...patch } : slot));
     slotsRef.current = next;
     onSlotsChange(next);
+  };
+
+  const applySlotSize = (slotId: string, widthRaw: string, heightRaw: string): void => {
+    const width = Number(widthRaw);
+    const height = Number(heightRaw);
+    if (!Number.isFinite(width) || !Number.isFinite(height)) {
+      return;
+    }
+    updateSlot(slotId, {
+      width: Math.max(MIN_SLOT_SIZE, width),
+      height: Math.max(MIN_SLOT_SIZE, height),
+    });
   };
 
   const applyPrefill = (slotId: string, value: string): void => {
@@ -209,8 +229,7 @@ export function ScriptSlotEditor({
   };
 
   const addSlot = (rect: PdfRect): void => {
-    const driverIndex = driverForPlace(placeDriver);
-    const display = placementLabel(markKind, driverIndex);
+    const display = placementLabel(markKind, placePerson);
     const trimmed = prefillDraft.trim();
     const slot: ScriptSlot = {
       id: crypto.randomUUID(),
@@ -221,8 +240,8 @@ export function ScriptSlotEditor({
       width: rect.width,
       height: rect.height,
       label: display,
+      driverIndex: placePerson,
       ...(!repeatValue ? { ref: crypto.randomUUID() } : {}),
-      ...(driverIndex ? { driverIndex } : {}),
       ...(trimmed ? { prefill: trimmed } : {}),
     };
     if (repeatValue && !trimmed) {
@@ -257,12 +276,22 @@ export function ScriptSlotEditor({
       return;
     }
     movingRef.current = null;
+    resizingRef.current = null;
     dragStartRef.current = coords;
     setPreviewRect(null);
     setSelectedId(null);
   };
 
   const handlePointerMove = (clientX: number, clientY: number): void => {
+    const resizing = resizingRef.current;
+    if (resizing) {
+      const coords = getPdfCoords(clientX, clientY);
+      if (!coords) {
+        return;
+      }
+      updateSlot(resizing.id, resizeRect(resizing.origin, resizing.handle, coords, MIN_SLOT_SIZE));
+      return;
+    }
     const moving = movingRef.current;
     if (moving) {
       const coords = getPdfCoords(clientX, clientY);
@@ -287,8 +316,9 @@ export function ScriptSlotEditor({
   };
 
   const handlePointerUp = (clientX: number, clientY: number): void => {
-    if (movingRef.current) {
+    if (movingRef.current || resizingRef.current) {
       movingRef.current = null;
+      resizingRef.current = null;
       return;
     }
     const dragStart = dragStartRef.current;
@@ -314,10 +344,29 @@ export function ScriptSlotEditor({
       return;
     }
     dragStartRef.current = null;
+    resizingRef.current = null;
     movingRef.current = {
       id: slot.id,
       offsetX: coords.x - slot.x,
       offsetY: coords.y - slot.y,
+    };
+    setSelectedId(slot.id);
+    surfaceRef.current?.setPointerCapture(event.pointerId);
+  };
+
+  const startResize = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    slot: ScriptSlot,
+    handle: ResizeHandle,
+  ): void => {
+    event.stopPropagation();
+    event.preventDefault();
+    dragStartRef.current = null;
+    movingRef.current = null;
+    resizingRef.current = {
+      id: slot.id,
+      handle,
+      origin: { x: slot.x, y: slot.y, width: slot.width, height: slot.height },
     };
     setSelectedId(slot.id);
     surfaceRef.current?.setPointerCapture(event.pointerId);
@@ -347,7 +396,7 @@ export function ScriptSlotEditor({
             type="button"
             onClick={() => {
               setMarkKind(tool.kind);
-              setPlaceDriver(defaultDriverForKind(tool.kind));
+              setPlacePerson(defaultPersonForKind(tool.kind));
             }}
             className={`rounded px-2.5 py-1 text-xs font-medium ${
               markKind === tool.kind ? tool.activeClass : tool.idleClass
@@ -360,25 +409,23 @@ export function ScriptSlotEditor({
 
       <div className="flex shrink-0 flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 text-sm">
         <label>
-          <span className="block text-xs font-medium text-gray-500">Driver</span>
+          <span className="block text-xs font-medium text-gray-500">Person</span>
           <select
-            value={placeDriver}
-            onChange={(e) => {
-              const raw = e.target.value;
-              const next: 0 | 1 | 2 = raw === "2" ? 2 : raw === "1" ? 1 : 0;
-              setPlaceDriver(next);
-            }}
+            value={personSelectValue(placePerson)}
+            onChange={(e) => setPlacePerson(parseScriptPerson(e.target.value))}
             className="mt-1 rounded border border-gray-300 px-2 py-1"
           >
-            <option value={1}>Driver 1</option>
-            <option value={2}>Driver 2</option>
-            <option value={0}>Shared</option>
+            {SCRIPT_PEOPLE.map((person) => (
+              <option key={personSelectValue(person)} value={personSelectValue(person)}>
+                {personOptionLabel(person)}
+              </option>
+            ))}
           </select>
         </label>
         <p className="pb-1 text-xs text-gray-500">
           Box label:{" "}
           <span className="font-medium text-gray-700">
-            {placementLabel(markKind, driverForPlace(placeDriver))}
+            {placementLabel(markKind, placePerson)}
           </span>
         </p>
         <label className="flex items-center gap-2 pb-1">
@@ -453,7 +500,8 @@ export function ScriptSlotEditor({
           Reset
         </button>
         <span className="text-xs text-gray-500">
-          Drag empty area to place · drag a box to move · Ctrl/⌘ + scroll to zoom · {slots.length}{" "}
+          Drag empty area to place · drag a box to move · drag handles to resize · Ctrl/⌘ + scroll
+          to zoom · {slots.length}{" "}
           field(s)
         </span>
       </div>
@@ -508,6 +556,7 @@ export function ScriptSlotEditor({
                   highlighted={slot.id === selectedId}
                   className="cursor-move"
                   onPointerDown={(event) => startMove(event, slot)}
+                  onResizeStart={(handle, event) => startResize(event, slot, handle)}
                   onRemove={() => removeSlot(slot.id)}
                 />
               ))}
@@ -516,7 +565,7 @@ export function ScriptSlotEditor({
                   kind={markKind}
                   rect={previewRect}
                   scale={zoom}
-                  label={placementLabel(markKind, driverForPlace(placeDriver))}
+                  label={placementLabel(markKind, placePerson)}
                   variant="preview"
                 />
               )}
@@ -530,27 +579,19 @@ export function ScriptSlotEditor({
               <p className="font-medium text-blue-900">Field options</p>
               <div className="mt-2 flex flex-wrap items-end gap-3">
                 <label>
-                  <span className="block text-xs text-blue-800">Driver</span>
+                  <span className="block text-xs text-blue-800">Person</span>
                   <select
-                    value={selected.driverIndex ?? 0}
+                    value={personSelectValue(slotPerson(selected))}
                     onChange={(e) => {
-                      const raw = e.target.value;
+                      const person = parseScriptPerson(e.target.value);
                       const next = slotsRef.current.map((slot): ScriptSlot => {
                         if (slot.id !== selected.id) {
                           return slot;
                         }
-                        if (raw === "0") {
-                          const { driverIndex: _removed, ...rest } = slot;
-                          return {
-                            ...rest,
-                            label: placementLabel(slot.kind, undefined),
-                          };
-                        }
-                        const driverIndex: 1 | 2 = raw === "2" ? 2 : 1;
                         return {
                           ...slot,
-                          driverIndex,
-                          label: placementLabel(slot.kind, driverIndex),
+                          driverIndex: person,
+                          label: placementLabel(slot.kind, person),
                         };
                       });
                       slotsRef.current = next;
@@ -558,10 +599,34 @@ export function ScriptSlotEditor({
                     }}
                     className="mt-1 rounded border border-blue-200 px-2 py-1"
                   >
-                    <option value={1}>Driver 1</option>
-                    <option value={2}>Driver 2</option>
-                    <option value={0}>Shared</option>
+                    {SCRIPT_PEOPLE.map((person) => (
+                      <option key={personSelectValue(person)} value={personSelectValue(person)}>
+                        {personOptionLabel(person)}
+                      </option>
+                    ))}
                   </select>
+                </label>
+                <label>
+                  <span className="block text-xs text-blue-800">Width</span>
+                  <input
+                    type="number"
+                    min={MIN_SLOT_SIZE}
+                    step="0.5"
+                    value={Math.round(selected.width * 10) / 10}
+                    onChange={(e) => applySlotSize(selected.id, e.target.value, String(selected.height))}
+                    className="mt-1 w-20 rounded border border-blue-200 px-2 py-1"
+                  />
+                </label>
+                <label>
+                  <span className="block text-xs text-blue-800">Height</span>
+                  <input
+                    type="number"
+                    min={MIN_SLOT_SIZE}
+                    step="0.5"
+                    value={Math.round(selected.height * 10) / 10}
+                    onChange={(e) => applySlotSize(selected.id, String(selected.width), e.target.value)}
+                    className="mt-1 w-20 rounded border border-blue-200 px-2 py-1"
+                  />
                 </label>
                 {selected.kind === "prefill" && (
                   <label className="min-w-[12rem] flex-1">

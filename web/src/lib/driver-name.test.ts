@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { driverNameParts, joinDriverName, splitDriverName } from "./driver-name";
+import {
+  driverNameParts,
+  joinDriverName,
+  signInitials,
+  signNameParts,
+  splitDriverName,
+} from "./driver-name";
 
 describe("driver name parts", () => {
   it("splits a full name on the first space", () => {
@@ -19,6 +25,29 @@ describe("driver name parts", () => {
       lastName: "Driver",
       name: "Ann Driver",
     });
+  });
+
+  it("uses the first first name and first last name for sign and initials", () => {
+    const driver = {
+      name: "Maria Elena Garcia Lopez",
+      firstName: "Maria Elena",
+      lastName: "Garcia Lopez",
+    };
+    expect(signNameParts(driver)).toEqual({
+      firstName: "Maria",
+      lastName: "Garcia",
+      name: "Maria Garcia",
+    });
+    expect(signInitials(driver)).toBe("MG");
+  });
+
+  it("uses the first and last words when only a combined name exists", () => {
+    expect(signNameParts({ name: "Jane Q Driver" })).toEqual({
+      firstName: "Jane",
+      lastName: "Driver",
+      name: "Jane Driver",
+    });
+    expect(signInitials({ name: "Jane Q Driver" })).toBe("JD");
   });
 
   it("splits a legacy combined name", () => {

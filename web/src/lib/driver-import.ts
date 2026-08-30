@@ -1,5 +1,11 @@
 import type { OhhoStoredDriver } from "./ohho-format";
 import { joinDriverName, splitDriverName } from "./driver-name";
+import {
+  applyIncomingDriver,
+  collapseDuplicateDrivers,
+  findMatchingDriverIndex,
+  storedDriversLookEqual,
+} from "./driver-merge";
 import { parseSpreadsheetText } from "./fill-rows";
 import { normalizePhoneNumber } from "./phone-utils";
 
@@ -112,6 +118,7 @@ export interface DriverImportParseResult {
 export interface DriverImportSummary {
   added: number;
   updated: number;
+  unchanged: number;
   skipped: DriverImportSkippedRow[];
 }
 
@@ -328,6 +335,7 @@ export function parseDriverImportGrid(grid: string[][]): DriverImportParseResult
   const rows: DriverImportRow[] = [];
   const skipped: DriverImportSkippedRow[] = [];
   const byPhone = new Map<string, number>();
+  const byNumber = new Map<string, number>();
 
   for (let index = dataStart; index < grid.length; index += 1) {
     const cells = grid[index] ?? [];
@@ -342,12 +350,27 @@ export function parseDriverImportGrid(grid: string[][]): DriverImportParseResult
       continue;
     }
 
-    const existingIndex = byPhone.get(parsed.row.phoneNumber);
+    const numberKey = parsed.row.driverNumber.trim().toLowerCase();
+    const existingIndex =
+      byPhone.get(parsed.row.phoneNumber) ??
+      (numberKey ? byNumber.get(numberKey) : undefined);
     if (existingIndex !== undefined) {
+      const previous = rows[existingIndex];
+      if (previous) {
+        byPhone.delete(previous.phoneNumber);
+        byNumber.delete(previous.driverNumber.trim().toLowerCase());
+      }
       rows[existingIndex] = parsed.row;
+      byPhone.set(parsed.row.phoneNumber, existingIndex);
+      if (numberKey) {
+        byNumber.set(numberKey, existingIndex);
+      }
       continue;
     }
     byPhone.set(parsed.row.phoneNumber, rows.length);
+    if (numberKey) {
+      byNumber.set(numberKey, rows.length);
+    }
     rows.push(parsed.row);
   }
 
@@ -410,39 +433,14 @@ export function mergeImportedDrivers(
   createdBy: string,
   now: string,
   createId: () => string,
-): { drivers: OhhoStoredDriver[]; added: number; updated: number } {
-  const drivers = existing.map((driver) => ({
-    ...driver,
-    assets: [...driver.assets],
-  }));
+): { drivers: OhhoStoredDriver[]; added: number; updated: number; unchanged: number } {
+  const drivers = collapseDuplicateDrivers(existing);
   let added = 0;
   let updated = 0;
+  let unchanged = 0;
 
   for (const row of rows) {
-    const matchIndex = drivers.findIndex((driver) => driver.phoneNumber === row.phoneNumber);
-    if (matchIndex >= 0) {
-      const current = drivers[matchIndex];
-      if (!current) {
-        continue;
-      }
-      current.driverNumber = row.driverNumber;
-      current.firstName = row.firstName;
-      current.lastName = row.lastName;
-      current.name = row.name || current.name;
-      if (row.truckNumber !== undefined) {
-        current.truckNumber = optionalStored(row.truckNumber);
-      }
-      if (row.truckPlate !== undefined) {
-        current.truckPlate = optionalStored(row.truckPlate);
-      }
-      if (row.partnerNumber !== undefined) {
-        current.partnerNumber = optionalStored(row.partnerNumber);
-      }
-      updated += 1;
-      continue;
-    }
-
-    drivers.push({
+    const incoming: OhhoStoredDriver = {
       phoneNumber: row.phoneNumber,
       userId: createId(),
       driverNumber: row.driverNumber,
@@ -455,11 +453,33 @@ export function mergeImportedDrivers(
       createdAt: now,
       createdBy,
       assets: [],
-    });
+    };
+    const matchIndex = findMatchingDriverIndex(drivers, incoming);
+    if (matchIndex >= 0) {
+      const current = drivers[matchIndex];
+      if (!current) {
+        continue;
+      }
+      const next = applyIncomingDriver(current, incoming);
+      if (storedDriversLookEqual(current, next)) {
+        unchanged += 1;
+        continue;
+      }
+      drivers[matchIndex] = next;
+      updated += 1;
+      continue;
+    }
+
+    drivers.push(incoming);
     added += 1;
   }
 
-  return { drivers, added, updated };
+  return {
+    drivers: collapseDuplicateDrivers(drivers),
+    added,
+    updated,
+    unchanged,
+  };
 }
 
 function driverImportTemplateGrid(): string[][] {
@@ -536,6 +556,9 @@ export function formatDriverImportSummary(summary: DriverImportSummary): string 
   }
   if (summary.updated > 0) {
     parts.push(`updated ${summary.updated}`);
+  }
+  if (summary.unchanged > 0) {
+    parts.push(`already had ${summary.unchanged}`);
   }
   const imported =
     parts.length > 0 ? `Saved to Driver.ohho96 (${parts.join(", ")})` : "No drivers were imported";

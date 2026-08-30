@@ -1,7 +1,22 @@
 import type { PointerEvent, ReactNode } from "react";
 import type { PdfRect, ScriptSlotKind } from "@logistic-pdf/shared-types";
-import { rectToStyle } from "../lib/pdf-coords";
+import { rectToStyle, type ResizeHandle } from "../lib/pdf-coords";
 import { scriptFieldLabel } from "../lib/script-fields";
+
+const RESIZE_HANDLES: Array<{
+  id: ResizeHandle;
+  className: string;
+  cursor: string;
+}> = [
+  { id: "n", className: "left-1/2 top-0 -translate-x-1/2 -translate-y-1/2", cursor: "ns-resize" },
+  { id: "s", className: "bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2", cursor: "ns-resize" },
+  { id: "e", className: "right-0 top-1/2 -translate-y-1/2 translate-x-1/2", cursor: "ew-resize" },
+  { id: "w", className: "left-0 top-1/2 -translate-x-1/2 -translate-y-1/2", cursor: "ew-resize" },
+  { id: "ne", className: "right-0 top-0 -translate-y-1/2 translate-x-1/2", cursor: "nesw-resize" },
+  { id: "nw", className: "left-0 top-0 -translate-x-1/2 -translate-y-1/2", cursor: "nwse-resize" },
+  { id: "se", className: "bottom-0 right-0 translate-x-1/2 translate-y-1/2", cursor: "nwse-resize" },
+  { id: "sw", className: "bottom-0 left-0 -translate-x-1/2 translate-y-1/2", cursor: "nesw-resize" },
+];
 
 export type SignFillFrameKind = ScriptSlotKind;
 
@@ -24,6 +39,7 @@ export interface SignFillFrameProps {
   highlighted?: boolean;
   onClick?: () => void;
   onPointerDown?: (event: PointerEvent<HTMLDivElement>) => void;
+  onResizeStart?: (handle: ResizeHandle, event: PointerEvent<HTMLButtonElement>) => void;
   onRemove?: () => void;
   className?: string;
 }
@@ -50,6 +66,8 @@ function frameColors(kind: SignFillFrameKind): {
       return { border: "border-violet-500", bg: "bg-violet-500/10", text: "text-violet-900", hint };
     case "reference":
       return { border: "border-indigo-500", bg: "bg-indigo-500/10", text: "text-indigo-900", hint };
+    case "location":
+      return { border: "border-teal-500", bg: "bg-teal-500/10", text: "text-teal-900", hint };
     case "phone":
       return { border: "border-cyan-500", bg: "bg-cyan-500/10", text: "text-cyan-900", hint };
     case "driverNumber":
@@ -60,6 +78,8 @@ function frameColors(kind: SignFillFrameKind): {
       return { border: "border-rose-500", bg: "bg-rose-500/10", text: "text-rose-900", hint };
     case "prefill":
       return { border: "border-slate-600", bg: "bg-slate-500/15", text: "text-slate-900", hint };
+    case "text":
+      return { border: "border-gray-500", bg: "bg-gray-500/10", text: "text-gray-800", hint };
     default:
       return { border: "border-gray-500", bg: "bg-gray-500/10", text: "text-gray-800", hint };
   }
@@ -77,6 +97,7 @@ export function SignFillFrame({
   highlighted = false,
   onClick,
   onPointerDown,
+  onResizeStart,
   onRemove,
   className = "",
 }: SignFillFrameProps) {
@@ -84,7 +105,9 @@ export function SignFillFrame({
   const displayLabel = label ?? colors.hint;
   const isPreview = variant === "preview";
   const isFilled = variant === "filled";
-  const pointerEvents = interactive || Boolean(onRemove) || Boolean(onPointerDown) ? "auto" : "none";
+  const showHandles = Boolean(onResizeStart) && highlighted && !isPreview;
+  const pointerEvents =
+    interactive || Boolean(onRemove) || Boolean(onPointerDown) || showHandles ? "auto" : "none";
   const displayWidth = rect.width * scale;
   const displayHeight = rect.height * scale;
   const compact = displayWidth < 36 || displayHeight < 18;
@@ -99,7 +122,7 @@ export function SignFillFrame({
   return (
     <div
       style={{ ...rectToStyle(rect, scale), pointerEvents }}
-      className={`overflow-hidden rounded-sm ${borderClass} ${ringClass} ${className}`}
+      className={`${showHandles ? "overflow-visible" : "overflow-hidden"} rounded-sm ${borderClass} ${ringClass} ${className}`}
       onPointerDown={onPointerDown}
       onClick={interactive ? onClick : undefined}
       onKeyDown={
@@ -161,7 +184,7 @@ export function SignFillFrame({
               e.stopPropagation();
               onRemove();
             }}
-            className={`absolute right-0 top-0 font-medium text-red-600 hover:bg-white ${
+            className={`absolute right-0 top-0 z-10 font-medium text-red-600 hover:bg-white ${
               compact
                 ? "rounded-bl bg-white/80 px-0.5 text-[8px] leading-none"
                 : "rounded-bl bg-white/90 px-1 text-[10px] shadow-sm"
@@ -172,6 +195,21 @@ export function SignFillFrame({
           </button>
         )}
       </div>
+      {showHandles &&
+        RESIZE_HANDLES.map((handle) => (
+          <button
+            key={handle.id}
+            type="button"
+            aria-label={`Resize ${displayLabel} from ${handle.id}`}
+            className={`absolute z-20 h-2.5 w-2.5 rounded-sm border border-blue-600 bg-white shadow-sm ${handle.className}`}
+            style={{ cursor: handle.cursor }}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              event.preventDefault();
+              onResizeStart?.(handle.id, event);
+            }}
+          />
+        ))}
     </div>
   );
 }

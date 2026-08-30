@@ -38,15 +38,104 @@ export async function ensureOhhoWorkspace(
   return workspace;
 }
 
+const writeQueues = new Map<string, Promise<void>>();
+
+function queueWrite(fileName: string, task: () => Promise<void>): Promise<void> {
+  const previous = writeQueues.get(fileName) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  writeQueues.set(
+    fileName,
+    next.catch(() => undefined),
+  );
+  return next;
+}
+
+export function chooseRecoveredText(main: string | null, tmp: string | null): string | null {
+  if (main && main.trim().length > 0) {
+    return main;
+  }
+  if (tmp && tmp.trim().length > 0) {
+    return tmp;
+  }
+  return main;
+}
+
+export function firstParsableText<T>(
+  candidates: Array<string | null>,
+  parse: (raw: string) => T,
+): T | null {
+  for (const raw of candidates) {
+    if (!raw || raw.trim().length === 0) {
+      continue;
+    }
+    try {
+      return parse(raw);
+    } catch {
+      // A mid-save file can be truncated; try the next copy.
+    }
+  }
+  return null;
+}
+
+export async function readTextFilePair(
+  directory: FileSystemDirectoryHandle,
+  fileName: string,
+): Promise<{ main: string | null; tmp: string | null }> {
+  const main = await readTextFile(directory, fileName);
+  const tmp = await readTextFile(directory, tempFileName(fileName));
+  return { main, tmp };
+}
+
+function tempFileName(fileName: string): string {
+  return `${fileName}.tmp`;
+}
+
+async function writeHandleContents(
+  handle: FileSystemFileHandle,
+  data: string | Blob,
+): Promise<void> {
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(data);
+    await writable.close();
+  } catch (error) {
+    try {
+      await writable.abort();
+    } catch {
+      // The stream may already be closed.
+    }
+    throw error;
+  }
+}
+
+async function writeFileSafely(
+  directory: FileSystemDirectoryHandle,
+  fileName: string,
+  data: string | Blob,
+): Promise<void> {
+  const expectedSize = typeof data === "string" ? data.length : data.size;
+  const tmpName = tempFileName(fileName);
+  const tmpHandle = await directory.getFileHandle(tmpName, { create: true });
+  await writeHandleContents(tmpHandle, data);
+  const tmpFile = await tmpHandle.getFile();
+  if (expectedSize > 0 && tmpFile.size === 0) {
+    throw new Error(`Could not save ${fileName}`);
+  }
+  const mainHandle = await directory.getFileHandle(fileName, { create: true });
+  await writeHandleContents(mainHandle, data);
+  try {
+    await directory.removeEntry(tmpName);
+  } catch {
+    // Keep the temp copy if the browser cannot delete it.
+  }
+}
+
 export async function writeTextFile(
   directory: FileSystemDirectoryHandle,
   fileName: string,
   contents: string,
 ): Promise<void> {
-  const handle = await directory.getFileHandle(fileName, { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(contents);
-  await writable.close();
+  await queueWrite(fileName, () => writeFileSafely(directory, fileName, contents));
 }
 
 export async function readTextFile(
@@ -65,15 +154,20 @@ export async function readTextFile(
   }
 }
 
+export async function readRecoveredTextFile(
+  directory: FileSystemDirectoryHandle,
+  fileName: string,
+): Promise<string | null> {
+  const { main, tmp } = await readTextFilePair(directory, fileName);
+  return chooseRecoveredText(main, tmp);
+}
+
 export async function writeBinaryFile(
   directory: FileSystemDirectoryHandle,
   fileName: string,
   data: Blob,
 ): Promise<void> {
-  const handle = await directory.getFileHandle(fileName, { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(data);
-  await writable.close();
+  await queueWrite(fileName, () => writeFileSafely(directory, fileName, data));
 }
 
 export async function readBinaryFile(

@@ -15,7 +15,7 @@ import {
 function slot(
   kind: ScriptSlot["kind"],
   id: string,
-  driverIndex?: 1 | 2,
+  driverIndex?: 0 | 1 | 2 | "office",
 ): ScriptSlot {
   return { id, kind, page: 1, x: 0, y: 0, width: 80, height: 24, driverIndex };
 }
@@ -68,14 +68,44 @@ describe("fill sheet", () => {
     expect(lastRemoved[0]?.id).not.toBe(second.id);
   });
 
+  it("adds location and other as fill columns", () => {
+    const extraScript: SigningScript = {
+      ...script,
+      slots: [slot("location", "l"), slot("text", "t")],
+    };
+    const cols = columnsForScript(extraScript);
+    expect(cols.map((column) => column.title)).toEqual(["Office Location", "Office Other"]);
+    const built = buildFillDocumentFromValues({
+      script: extraScript,
+      values: {
+        [cols[0]?.key ?? ""]: "Long Beach",
+        [cols[1]?.key ?? ""]: "Gate 3",
+      },
+    });
+    expect(built.values.l).toBe("Long Beach");
+    expect(built.values.t).toBe("Gate 3");
+  });
+
+  it("labels driver 0 columns separately from office columns", () => {
+    const zeroScript: SigningScript = {
+      ...script,
+      slots: [slot("name", "n0", 0), slot("date", "d")],
+    };
+    expect(columnsForScript(zeroScript).map((column) => column.title)).toEqual([
+      "Driver 0 Driver #",
+      "Driver 0 Name",
+      "Office Date",
+    ]);
+  });
+
   it("creates one column per script input", () => {
     expect(columns.map((column) => column.title)).toEqual([
       "Driver 1 Driver #",
       "Driver 1 Name",
       "Driver 1 Phone",
       "Driver 1 Plate",
-      "Date",
-      "Reference",
+      "Office Date",
+      "Office Reference",
     ]);
   });
 

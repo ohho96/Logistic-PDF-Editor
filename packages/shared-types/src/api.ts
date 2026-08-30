@@ -67,6 +67,7 @@ export type ScriptSlotKind =
   | "lastName"
   | "date"
   | "reference"
+  | "location"
   | "phone"
   | "driverNumber"
   | "truckNumber"
@@ -86,8 +87,8 @@ export interface ScriptSlot {
   label?: string;
   /** Internal group id when a field should not share a generate input. */
   ref?: string;
-  /** 1 or 2 when the field belongs to a specific driver. */
-  driverIndex?: 1 | 2;
+  /** Driver 0–2, or office (dispatcher / CSR). Omitted means office. */
+  driverIndex?: 0 | 1 | 2 | "office";
   /** Value stamped from the script. Hidden from Fill when set. */
   prefill?: string;
 }

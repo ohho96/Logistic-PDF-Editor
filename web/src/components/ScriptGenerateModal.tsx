@@ -10,7 +10,10 @@ import {
   groupDisplayName,
   groupSlotsForFill,
   groupSlotsForInput,
+  personLabel,
+  scriptDriverIndexes,
   scriptFieldLabel,
+  scriptInputPlaceholder,
   scriptMaxDrivers,
   slotsForDriverCount,
 } from "../lib/script-fields";
@@ -46,11 +49,14 @@ function sortedSlots(slots: ScriptSlot[]): ScriptSlot[] {
   });
 }
 
-function driverLabel(index: 1 | 2 | undefined): string {
-  if (index === 1 || index === 2) {
-    return `Driver ${index}`;
+function skippedDriverHint(allSlots: ScriptSlot[], driverCount: number): string | null {
+  const used = scriptDriverIndexes(allSlots);
+  const kept = new Set(used.slice(0, driverCount));
+  const skipped = used.filter((index) => !kept.has(index));
+  if (skipped.length === 0) {
+    return null;
   }
-  return "Shared";
+  return `${skipped.map((index) => personLabel(index)).join(" and ")} fields will be left blank.`;
 }
 
 export function ScriptGenerateModal({
@@ -69,11 +75,11 @@ export function ScriptGenerateModal({
   );
   const allGroups = useMemo(() => groupSlotsForInput(activeSlots), [activeSlots]);
   const groups = useMemo(() => groupSlotsForFill(activeSlots), [activeSlots]);
+  const activeDriverIndexes = useMemo(() => scriptDriverIndexes(activeSlots), [activeSlots]);
+  const unusedDriverHint = skippedDriverHint(allSlots, driverCount);
   const [values, setValues] = useState<Record<string, string>>(() => defaultGroupValues(groups));
   const [fonts, setFonts] = useState<Record<string, ScriptFontId>>(() => defaultGroupFonts(groups));
-  const lastPhones = loadLastDriverPhones();
-  const [driver1Phone, setDriver1Phone] = useState(lastPhones.driver1);
-  const [driver2Phone, setDriver2Phone] = useState(lastPhones.driver2);
+  const [driverPhones, setDriverPhones] = useState(loadLastDriverPhones);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const appliedLastDrivers = useRef(false);
@@ -111,12 +117,8 @@ export function ScriptGenerateModal({
     );
   }, [activeSlots, allGroups, docs, script.initialDocumentId, script.name, values]);
 
-  const fillFromDriver = (which: 1 | 2, phoneNumber: string): void => {
-    if (which === 1) {
-      setDriver1Phone(phoneNumber);
-    } else {
-      setDriver2Phone(phoneNumber);
-    }
+  const fillFromDriver = (which: 0 | 1 | 2, phoneNumber: string): void => {
+    setDriverPhones((current) => ({ ...current, [which]: phoneNumber }));
     if (!phoneNumber) {
       return;
     }
@@ -125,12 +127,10 @@ export function ScriptGenerateModal({
       setError("Driver not found");
       return;
     }
-    const matching = groups.filter((group) =>
-      which === 2 ? group.driverIndex === 2 : group.driverIndex !== 2,
-    );
+    const matching = groups.filter((group) => group.driverIndex === which);
     setValues((current) => ({
       ...current,
-      ...defaultGroupValues(matching, which === 1 ? driver : undefined, which === 2 ? driver : undefined),
+      ...defaultGroupValues(matching, { [which]: driver }),
     }));
     setError(null);
   };
@@ -140,11 +140,12 @@ export function ScriptGenerateModal({
       return;
     }
     const last = loadLastDriverPhones();
-    if (last.driver1 && drivers.some((item) => item.phoneNumber === last.driver1)) {
-      fillFromDriver(1, last.driver1);
-    }
-    if (last.driver2 && drivers.some((item) => item.phoneNumber === last.driver2)) {
-      fillFromDriver(2, last.driver2);
+    const indexes: Array<0 | 1 | 2> = [0, 1, 2];
+    for (const index of indexes) {
+      const phone = last[index];
+      if (phone && drivers.some((item) => item.phoneNumber === phone)) {
+        fillFromDriver(index, phone);
+      }
     }
     appliedLastDrivers.current = true;
   }, [drivers, groups]);
@@ -161,7 +162,7 @@ export function ScriptGenerateModal({
         values: expandGroupValues(allGroups, { ...defaultGroupValues(allGroups), ...values }),
         fonts: expandGroupFonts(allGroups, fonts),
       });
-      saveLastDriverPhones({ driver1: driver1Phone, driver2: driver2Phone });
+      saveLastDriverPhones(driverPhones);
       downloadGeneratedFile(generated.blob, generated.fileName);
       try {
         await saveFilledCopy(generated.fileName, generated.blob);
@@ -181,7 +182,7 @@ export function ScriptGenerateModal({
       <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
         <h2 className="text-lg font-semibold">Generate file — {script.name}</h2>
         <p className="mt-1 text-sm text-gray-500">
-          Type load/container values in Reference rows. A stamped copy downloads and is also saved
+          Type load, location, and other values in those rows. A stamped copy downloads and is also saved
           in{" "}
           <code className="rounded bg-gray-100 px-1">Documents/{OHHO_APP_FOLDER_NAME}/out</code>.
           The original in doc/ is not changed.
@@ -194,68 +195,48 @@ export function ScriptGenerateModal({
         {maxDrivers > 0 && (
           <fieldset className="mt-4">
             <legend className="text-sm font-medium">How many drivers?</legend>
-            <div className="mt-2 flex gap-3">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="driver-count"
-                  checked={driverCount === 1}
-                  onChange={() => setDriverCount(1)}
-                />
-                1 driver
-              </label>
-              {maxDrivers >= 2 && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="driver-count"
-                    checked={driverCount === 2}
-                    onChange={() => setDriverCount(2)}
-                  />
-                  2 drivers
-                </label>
-              )}
+            <div className="mt-2 flex flex-wrap gap-3">
+              {([1, 2, 3] as const)
+                .filter((count) => count === 1 || maxDrivers >= count)
+                .map((count) => (
+                  <label key={count} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="driver-count"
+                      checked={driverCount === count}
+                      onChange={() => setDriverCount(count)}
+                    />
+                    {count} {count === 1 ? "driver" : "drivers"}
+                  </label>
+                ))}
             </div>
-            {driverCount === 1 && maxDrivers >= 2 && (
-              <p className="mt-1 text-xs text-gray-500">Driver 2 fields will be left blank.</p>
+            {unusedDriverHint && (
+              <p className="mt-1 text-xs text-gray-500">{unusedDriverHint}</p>
             )}
           </fieldset>
         )}
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="block">
-            <span className="text-sm font-medium">Fill from driver 1 (optional)</span>
-            <select
-              value={driver1Phone}
-              onChange={(e) => fillFromDriver(1, e.target.value)}
-              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
-            >
-              <option value="">Type values below, or pick a driver</option>
-              {drivers.map((driver) => (
-                <option key={driver.phoneNumber} value={driver.phoneNumber}>
-                  {driver.name} ({driver.phoneNumber})
-                </option>
-              ))}
-            </select>
-          </label>
-          {driverCount >= 2 && (
-            <label className="block">
-              <span className="text-sm font-medium">Fill from driver 2 (optional)</span>
-              <select
-                value={driver2Phone}
-                onChange={(e) => fillFromDriver(2, e.target.value)}
-                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
-              >
-                <option value="">Type values below, or pick a driver</option>
-                {drivers.map((driver) => (
-                  <option key={driver.phoneNumber} value={driver.phoneNumber}>
-                    {driver.name} ({driver.phoneNumber})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
+        {activeDriverIndexes.length > 0 && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {activeDriverIndexes.map((index) => (
+              <label key={index} className="block">
+                <span className="text-sm font-medium">Fill from {personLabel(index)} (optional)</span>
+                <select
+                  value={driverPhones[index]}
+                  onChange={(e) => fillFromDriver(index, e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                >
+                  <option value="">Type values below, or pick a driver</option>
+                  {drivers.map((driver) => (
+                    <option key={driver.phoneNumber} value={driver.phoneNumber}>
+                      {driver.name} ({driver.phoneNumber})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        )}
 
         <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200">
           <table className="min-w-full text-left text-sm">
@@ -264,7 +245,7 @@ export function ScriptGenerateModal({
                 <th className="px-3 py-2 font-medium">Field</th>
                 <th className="px-3 py-2 font-medium">Type</th>
                 <th className="px-3 py-2 font-medium">Boxes</th>
-                <th className="px-3 py-2 font-medium">Driver</th>
+                <th className="px-3 py-2 font-medium">Person</th>
                 <th className="px-3 py-2 font-medium">Value</th>
                 <th className="px-3 py-2 font-medium">Sign font</th>
               </tr>
@@ -287,7 +268,7 @@ export function ScriptGenerateModal({
                     <td className="px-3 py-2 text-gray-700">{groupDisplayName(group, groups)}</td>
                     <td className="px-3 py-2 text-gray-500">{scriptFieldLabel(group.kind)}</td>
                     <td className="px-3 py-2 text-gray-500">{group.slots.length}</td>
-                    <td className="px-3 py-2 text-gray-500">{driverLabel(group.driverIndex)}</td>
+                    <td className="px-3 py-2 text-gray-500">{personLabel(group.driverIndex)}</td>
                     <td className="px-3 py-2">
                       <input
                         type="text"
@@ -295,13 +276,7 @@ export function ScriptGenerateModal({
                         onChange={(e) =>
                           setValues((current) => ({ ...current, [group.key]: e.target.value }))
                         }
-                        placeholder={
-                          group.kind === "reference"
-                            ? "Container, Load #, …"
-                            : sign
-                              ? "Type name or initials"
-                              : "Enter value"
-                        }
+                        placeholder={scriptInputPlaceholder(group.kind)}
                         className="w-full rounded border border-gray-300 px-2 py-1.5"
                         style={
                           sign

@@ -12,10 +12,18 @@ import { localDocStore } from "./local-doc-store";
 import {
   getOhhoWorkspace,
   listDirectoryNames,
-  readTextFile,
+  firstParsableText,
+  readTextFilePair,
   removeFile,
   writeTextFile,
 } from "./ohho-workspace";
+import {
+  buildScriptShare,
+  parseScriptShare,
+  scriptShareBlob,
+  shareFileName,
+  templateFileFromShare,
+} from "./script-share";
 
 type StoreListener = () => void;
 
@@ -55,19 +63,15 @@ export class LocalScriptStore {
     const names = await listDirectoryNames(scripts);
     const next = new Map<string, OhhoStoredScript>();
     for (const name of names) {
-      if (!name.endsWith(".ohho96")) {
+      if (!name.endsWith(".ohho96") || name.endsWith(".tmp")) {
         continue;
       }
-      const raw = await readTextFile(scripts, name);
-      if (!raw) {
+      const { main, tmp } = await readTextFilePair(scripts, name);
+      const parsed = firstParsableText([main, tmp], parseStoredScript);
+      if (!parsed) {
         continue;
       }
-      try {
-        const parsed = parseStoredScript(raw);
-        next.set(parsed.scriptId, parsed);
-      } catch {
-        // Skip invalid instruction files.
-      }
+      next.set(parsed.scriptId, parsed);
     }
     this.scripts = next;
     this.notify();
@@ -165,6 +169,48 @@ export class LocalScriptStore {
     await removeFile(scripts, scriptFileName(scriptId));
     this.scripts.delete(scriptId);
     this.notify();
+  }
+
+  async exportShare(scriptId: string): Promise<{ blob: Blob; fileName: string }> {
+    const script = this.scripts.get(scriptId);
+    if (!script) {
+      throw new Error("Script not found");
+    }
+    const document = localDocStore.getDocument(script.documentId);
+    if (!document) {
+      throw new Error("Template not found in Templates. Add the PDF or JPG before sharing.");
+    }
+    const templateFile = await localDocStore.getDocumentFile(script.documentId);
+    const pack = await buildScriptShare({
+      name: script.name,
+      slots: script.slots,
+      templateName: document.name,
+      templateFile,
+    });
+    return {
+      blob: scriptShareBlob(pack),
+      fileName: shareFileName(script.name),
+    };
+  }
+
+  async importShare(file: File, createdBy: string): Promise<SigningScript> {
+    const raw = await file.text();
+    const pack = parseScriptShare(raw);
+    const template = templateFileFromShare(pack);
+    const document = await localDocStore.addDocument(
+      template,
+      pack.template.name,
+      createdBy,
+      "Imported with shared script",
+    );
+    return this.createScript(
+      {
+        name: pack.name,
+        initialDocumentId: document.initialDocumentId,
+        slots: pack.slots,
+      },
+      createdBy,
+    );
   }
 }
 

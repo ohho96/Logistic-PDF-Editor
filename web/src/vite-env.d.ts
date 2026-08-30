@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
-interface ImportMeta {
-  readonly env: ImportMetaEnv;
+interface ImportMetaEnv {
+  readonly VITE_DISABLE_AUTH?: string;
 }
 
 declare module "*.css";

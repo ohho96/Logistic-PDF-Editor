@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ScriptSlot, SigningScript } from "@logistic-pdf/shared-types";
@@ -12,7 +12,13 @@ import {
   useLocalOhhoScriptsQuery,
 } from "../hooks/use-driver-data";
 import { contentTypeForFileName, OHHO_APP_FOLDER_NAME, OHHO_SCRIPTS_FOLDER_NAME } from "../lib/ohho-format";
+import { SCRIPT_SHARE_ACCEPT } from "../lib/script-share";
 import { scriptFieldLabel } from "../lib/script-fields";
+import { downloadGeneratedFile } from "../lib/script-generate";
+
+function slotsSnapshot(slots: ScriptSlot[]): string {
+  return JSON.stringify(slots);
+}
 
 function ScriptWorkspaceShell({
   title,
@@ -171,6 +177,13 @@ export function ScriptsPage() {
   const [editingScript, setEditingScript] = useState<SigningScript | null>(null);
   const [editSlots, setEditSlots] = useState<ScriptSlot[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [editSavePending, setEditSavePending] = useState(false);
+  const editSlotsRef = useRef<ScriptSlot[]>([]);
+  const editingScriptRef = useRef<SigningScript | null>(null);
+  const lastSavedEditSlotsRef = useRef("");
+  editSlotsRef.current = editSlots;
+  editingScriptRef.current = editingScript;
 
   const { data: scripts, isLoading: scriptsLoading } = useLocalOhhoScriptsQuery();
   const { data: initialDocs } = useLocalOhhoDocumentsQuery(true, true);
@@ -206,14 +219,44 @@ export function ScriptsPage() {
     },
   });
 
-  const updateSlotsMutation = useMutation({
-    mutationFn: () => scriptStore.updateSlots(editingScript!.scriptId, editSlots),
-    onSuccess: () => {
-      setEditingScript(null);
-      setEditSlots([]);
-      setError(null);
-      void queryClient.invalidateQueries({ queryKey: ["local-ohho-scripts"] });
+  const persistEditSlots = useCallback(
+    async (closeAfter: boolean): Promise<void> => {
+      const script = editingScriptRef.current;
+      const slots = editSlotsRef.current;
+      if (!script) {
+        return;
+      }
+      const snapshot = slotsSnapshot(slots);
+      if (snapshot === lastSavedEditSlotsRef.current) {
+        if (closeAfter) {
+          setEditingScript(null);
+          setEditSlots([]);
+          setError(null);
+        }
+        return;
+      }
+      setEditSavePending(true);
+      try {
+        await scriptStore.updateSlots(script.scriptId, slots);
+        lastSavedEditSlotsRef.current = snapshot;
+        setError(null);
+        void queryClient.invalidateQueries({ queryKey: ["local-ohho-scripts"] });
+        if (closeAfter) {
+          setEditingScript(null);
+          setEditSlots([]);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to save markers");
+        throw err;
+      } finally {
+        setEditSavePending(false);
+      }
     },
+    [queryClient, scriptStore],
+  );
+
+  const updateSlotsMutation = useMutation({
+    mutationFn: () => persistEditSlots(true),
     onError: (err) => {
       setError(err instanceof Error ? err.message : "Failed to save markers");
     },
@@ -247,24 +290,108 @@ export function ScriptsPage() {
     },
   });
 
+  const shareMutation = useMutation({
+    mutationFn: (scriptId: string) => scriptStore.exportShare(scriptId),
+    onSuccess: ({ blob, fileName }) => {
+      downloadGeneratedFile(blob, fileName);
+      setError(null);
+      setShareMessage(
+        `Downloaded ${fileName}. Send that file to the other person. They import it on Scripts.`,
+      );
+    },
+    onError: (err) => {
+      setShareMessage(null);
+      setError(err instanceof Error ? err.message : "Failed to share script");
+    },
+  });
+
+  const importShareMutation = useMutation({
+    mutationFn: (file: File) => scriptStore.importShare(file, LOCAL_ACTOR),
+    onSuccess: (script) => {
+      setError(null);
+      setShareMessage(
+        `Imported "${script.name}". The template was added to Templates.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["local-ohho-scripts"] });
+      void queryClient.invalidateQueries({ queryKey: ["local-ohho-docs"] });
+    },
+    onError: (err) => {
+      setShareMessage(null);
+      setError(err instanceof Error ? err.message : "Failed to import shared script");
+    },
+  });
+
   const closeCreateWorkspace = useCallback((): void => {
     if (createMutation.isPending) {
       return;
     }
-    setInitialDocumentId("");
-    setCreateSlots([]);
-  }, [createMutation.isPending]);
-
-  const closeEditWorkspace = useCallback((): void => {
-    if (updateSlotsMutation.isPending) {
+    if (
+      (createSlots.length > 0 || name.trim().length > 0) &&
+      !window.confirm("Leave without creating this script? Placed fields will not be saved.")
+    ) {
       return;
     }
-    setEditingScript(null);
-    setEditSlots([]);
-    setError(null);
-  }, [updateSlotsMutation.isPending]);
+    setName("");
+    setInitialDocumentId("");
+    setCreateSlots([]);
+  }, [createMutation.isPending, createSlots.length, name]);
+
+  const closeEditWorkspace = useCallback((): void => {
+    if (updateSlotsMutation.isPending || editSavePending) {
+      return;
+    }
+    void persistEditSlots(true).catch((err: unknown) => {
+      console.error("Failed to save script markers", err);
+    });
+  }, [editSavePending, persistEditSlots, updateSlotsMutation.isPending]);
+
+  useEffect(() => {
+    if (!editingScript) {
+      return;
+    }
+    if (slotsSnapshot(editSlots) === lastSavedEditSlotsRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void persistEditSlots(false).catch((err: unknown) => {
+        console.error("Failed to auto-save script markers", err);
+      });
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [editSlots, editingScript, persistEditSlots]);
+
+  useEffect(() => {
+    return () => {
+      const script = editingScriptRef.current;
+      const slots = editSlotsRef.current;
+      if (!script) {
+        return;
+      }
+      if (slotsSnapshot(slots) === lastSavedEditSlotsRef.current) {
+        return;
+      }
+      void scriptStore.updateSlots(script.scriptId, slots).catch((error: unknown) => {
+        console.error("Failed to save script markers", error);
+      });
+    };
+  }, [scriptStore]);
 
   const workspaceOpen = Boolean(editingScript) || Boolean(initialDocumentId);
+  const createDirty = createSlots.length > 0 || name.trim().length > 0;
+  const editDirty =
+    editingScript !== null && slotsSnapshot(editSlots) !== lastSavedEditSlotsRef.current;
+
+  useEffect(() => {
+    if (!createDirty && !editDirty) {
+      return;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [createDirty, editDirty]);
 
   useEffect(() => {
     if (!workspaceOpen) {
@@ -299,13 +426,38 @@ export function ScriptsPage() {
             <code className="rounded bg-gray-100 px-1">
               Documents/{OHHO_APP_FOLDER_NAME}/{OHHO_SCRIPTS_FOLDER_NAME}
             </code>
-            . Templates in doc/ are never edited.
+            . Share downloads a file with the template and field boxes so another person can import
+            it. Templates in doc/ are never edited.
           </p>
         </div>
+        <label className="cursor-pointer rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+          {importShareMutation.isPending ? "Importing..." : "Import shared script"}
+          <input
+            type="file"
+            accept={SCRIPT_SHARE_ACCEPT}
+            aria-label="Import shared script"
+            className="hidden"
+            disabled={importShareMutation.isPending}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) {
+                return;
+              }
+              void importShareMutation.mutateAsync(file);
+            }}
+          />
+        </label>
       </div>
 
       {error && !generateScript && !workspaceOpen && (
         <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+      )}
+
+      {shareMessage && (
+        <div className="mb-4 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800">
+          {shareMessage}
+        </div>
       )}
 
       {generatedFileName && (
@@ -389,8 +541,10 @@ export function ScriptsPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    const slots = script.slots ?? [];
                     setEditingScript(script);
-                    setEditSlots(script.slots ?? []);
+                    setEditSlots(slots);
+                    lastSavedEditSlotsRef.current = slotsSnapshot(slots);
                     setError(null);
                   }}
                   className="rounded bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
@@ -421,6 +575,19 @@ export function ScriptsPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setShareMessage(null);
+                    void shareMutation.mutateAsync(script.scriptId);
+                  }}
+                  disabled={shareMutation.isPending}
+                  className="rounded bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+                >
+                  {shareMutation.isPending && shareMutation.variables === script.scriptId
+                    ? "Sharing..."
+                    : "Share"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     if (!window.confirm(`Delete script "${script.name}"?`)) {
                       return;
                     }
@@ -438,8 +605,8 @@ export function ScriptsPage() {
 
         {(scripts?.items ?? []).length === 0 && !scriptsLoading && (
           <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-8 text-center text-gray-600">
-            No scripts yet. Add a PDF or JPG in Templates, mark fields here, then fill from the Fill
-            tab.
+            No scripts yet. Add a PDF or JPG in Templates, mark fields here, or import a shared
+            script, then fill from the Fill tab.
           </p>
         )}
       </div>
@@ -493,12 +660,12 @@ export function ScriptsPage() {
       {editingScript && (
         <ScriptWorkspaceShell
           title={`Edit fields — ${editingScript.name}`}
-          subtitle="Zoom, drag boxes to move them, and use Field options to change the reference or driver."
+          subtitle="Zoom, drag boxes to move them, drag handles or set Width/Height to resize, and use Field options to assign Driver 0–2 or Office."
           error={error}
-          closeLabel="Cancel"
+          closeLabel="Done"
           onClose={closeEditWorkspace}
           actionLabel="Save markers"
-          actionPending={updateSlotsMutation.isPending}
+          actionPending={updateSlotsMutation.isPending || editSavePending}
           onAction={() => void updateSlotsMutation.mutateAsync()}
         >
           <LocalScriptPreview

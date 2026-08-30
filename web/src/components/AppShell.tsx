@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
+import { useAppAuth } from "./AuthGate";
 
 const LINKS = [
   { to: "/", label: "Fill", end: true },
+  { to: "/convert", label: "Convert" },
   { to: "/templates", label: "Templates" },
   { to: "/scripts", label: "Scripts" },
   { to: "/drivers", label: "Drivers" },
@@ -16,6 +18,8 @@ function navClass(isActive: boolean): string {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { enabled, user, logout } = useAppAuth();
+
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="border-b border-gray-200 bg-white">
@@ -33,7 +37,22 @@ export function AppShell({ children }: { children: ReactNode }) {
               </NavLink>
             ))}
           </nav>
-          <p className="ml-auto text-xs text-gray-400">Local files only</p>
+          <div className="ml-auto flex items-center gap-3">
+            {enabled ? (
+              <>
+                <p className="text-xs text-gray-400">{user}</p>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="rounded-md px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100"
+                >
+                  Log out
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-gray-400">Development</p>
+            )}
+          </div>
         </div>
       </header>
       {children}

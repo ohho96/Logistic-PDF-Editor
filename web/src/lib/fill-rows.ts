@@ -11,6 +11,7 @@ import {
   groupSlotsForFill,
   groupSlotsForInput,
   placementLabel,
+  scriptFieldLabel,
   type ScriptDriverPrefill,
 } from "./script-fields";
 import type { ScriptFontId } from "./script-fonts";
@@ -19,7 +20,7 @@ export interface FillColumn {
   key: string;
   title: string;
   kind: ScriptSlotKind;
-  driverIndex?: 1 | 2;
+  driverIndex: 0 | 1 | 2 | "office";
 }
 
 export interface BuiltFillDocument {
@@ -52,16 +53,13 @@ export function columnsForScript(script: SigningScript): FillColumn[] {
   return withDriverNumberColumns(columns);
 }
 
-function columnBelongsToDriver(column: FillColumn, driverIndex: 1 | 2): boolean {
-  if (column.driverIndex === driverIndex) {
-    return true;
-  }
-  return column.driverIndex === undefined && driverIndex === 1;
+function columnBelongsToDriver(column: FillColumn, driverIndex: 0 | 1 | 2): boolean {
+  return column.driverIndex === driverIndex;
 }
 
 function withDriverNumberColumns(columns: FillColumn[]): FillColumn[] {
   const next = [...columns];
-  const indexes: Array<1 | 2> = [1, 2];
+  const indexes: Array<0 | 1 | 2> = [0, 1, 2];
   for (const driverIndex of indexes) {
     const hasLookup = next.some(
       (column) => column.kind === "driverNumber" && columnBelongsToDriver(column, driverIndex),
@@ -204,7 +202,7 @@ export function driverMatchingNumber(
 function columnForDriver(
   columns: FillColumn[],
   kind: ScriptSlotKind,
-  driverIndex: 1 | 2,
+  driverIndex: 0 | 1 | 2,
 ): FillColumn | undefined {
   return columns.find((column) => column.kind === kind && columnBelongsToDriver(column, driverIndex));
 }
@@ -227,7 +225,7 @@ export function applyDriverPrefill(
   drivers: DriverRecord[],
 ): Record<string, string> {
   const next = { ...values };
-  const indexes: Array<1 | 2> = [1, 2];
+  const indexes: Array<0 | 1 | 2> = [0, 1, 2];
   for (const driverIndex of indexes) {
     const numberColumn = columnForDriver(columns, "driverNumber", driverIndex);
     const phoneColumn = columnForDriver(columns, "phone", driverIndex);
@@ -353,8 +351,21 @@ function splitCsvLine(line: string, delimiter: "," | ";"): string[] {
   return cells;
 }
 
+function headerMatchesColumn(cell: string, column: FillColumn): boolean {
+  const label = normalizeHeader(cell);
+  if (!label) {
+    return false;
+  }
+  if (label === normalizeHeader(column.title)) {
+    return true;
+  }
+  if (column.driverIndex === "office") {
+    return label === normalizeHeader(scriptFieldLabel(column.kind));
+  }
+  return false;
+}
+
 export function headerIndexMap(header: string[], columns: FillColumn[]): number[] | null {
-  const titles = columns.map((column) => normalizeHeader(column.title));
   const map: number[] = [];
   let hits = 0;
   let labeled = 0;
@@ -365,7 +376,7 @@ export function headerIndexMap(header: string[], columns: FillColumn[]): number[
       continue;
     }
     labeled += 1;
-    const index = titles.indexOf(label);
+    const index = columns.findIndex((column) => headerMatchesColumn(cell, column));
     map.push(index);
     if (index >= 0) {
       hits += 1;

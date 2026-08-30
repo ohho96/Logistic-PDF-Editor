@@ -56,3 +56,39 @@ export function dragPreviewRect(
     height: Math.abs(end.y - start.y),
   };
 }
+
+export type ResizeHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export function resizeRect(
+  origin: PdfRect,
+  handle: ResizeHandle,
+  pointer: { x: number; y: number },
+  minSize = 8,
+): PdfRect {
+  const right = origin.x + origin.width;
+  const bottom = origin.y + origin.height;
+  let nextLeft = origin.x;
+  let nextTop = origin.y;
+  let nextRight = right;
+  let nextBottom = bottom;
+
+  if (handle === "w" || handle === "nw" || handle === "sw") {
+    nextLeft = Math.min(pointer.x, right - minSize);
+  }
+  if (handle === "e" || handle === "ne" || handle === "se") {
+    nextRight = Math.max(pointer.x, origin.x + minSize);
+  }
+  if (handle === "n" || handle === "ne" || handle === "nw") {
+    nextTop = Math.min(pointer.y, bottom - minSize);
+  }
+  if (handle === "s" || handle === "se" || handle === "sw") {
+    nextBottom = Math.max(pointer.y, origin.y + minSize);
+  }
+
+  return {
+    x: nextLeft,
+    y: nextTop,
+    width: nextRight - nextLeft,
+    height: nextBottom - nextTop,
+  };
+}

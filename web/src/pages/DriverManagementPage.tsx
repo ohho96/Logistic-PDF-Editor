@@ -117,8 +117,8 @@ export function DriverManagementPage() {
         <div>
           <h1 className="text-2xl font-bold">Drivers</h1>
           <p className="text-sm text-gray-500">
-            Download a CSV or Excel template, fill the columns, then import into Driver.ohho96.
-            Phone and driver # are required.
+            Share drivers with another person, or import their file. Matching phone or driver #
+            updates the existing row instead of adding a copy. Phone and driver # are required.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

@@ -1,12 +1,17 @@
 const STORAGE_KEY = "ohho96-last-driver-phones";
 
 export interface LastDriverPhones {
-  driver1: string;
-  driver2: string;
+  0: string;
+  1: string;
+  2: string;
 }
 
 function emptyPhones(): LastDriverPhones {
-  return { driver1: "", driver2: "" };
+  return { 0: "", 1: "", 2: "" };
+}
+
+function asPhone(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 export function loadLastDriverPhones(): LastDriverPhones {
@@ -21,8 +26,9 @@ export function loadLastDriverPhones(): LastDriverPhones {
     }
     const record = parsed as Record<string, unknown>;
     return {
-      driver1: typeof record.driver1 === "string" ? record.driver1 : "",
-      driver2: typeof record.driver2 === "string" ? record.driver2 : "",
+      0: asPhone(record["0"] ?? record.driver0),
+      1: asPhone(record["1"] ?? record.driver1),
+      2: asPhone(record["2"] ?? record.driver2),
     };
   } catch {
     return emptyPhones();

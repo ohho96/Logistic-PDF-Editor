@@ -23,6 +23,8 @@ async function mockDocumentsFolder(page: Page, options?: { seedBolScript?: boole
       }
 
       async close(): Promise<void> {}
+
+      async abort(): Promise<void> {}
     }
 
     class MemoryFileHandle {
@@ -158,8 +160,26 @@ async function openApp(page: Page, options?: { seedBolScript?: boolean }): Promi
 
 test("home opens after selecting ohho96 folder", async ({ page }) => {
   await openApp(page);
+  await expect(page.getByRole("navigation").getByRole("link", { name: "Convert" })).toBeVisible();
   await expect(page.getByRole("navigation").getByRole("link", { name: "Templates" })).toBeVisible();
   await expect(page.getByRole("navigation").getByRole("link", { name: "Scripts" })).toBeVisible();
+});
+
+test("convert page turns a jpeg into a pdf", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("navigation").getByRole("link", { name: "Convert" }).click();
+  await expect(page.getByRole("heading", { name: "Convert" })).toBeVisible();
+
+  await page.getByLabel("Files to convert to PDF").setInputFiles({
+    name: "pod.jpg",
+    mimeType: "image/jpeg",
+    buffer: TINY_JPEG,
+  });
+  await expect(page.getByText(/Ready · pod\.pdf/)).toBeVisible();
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  expect((await download).suggestedFilename()).toBe("pod.pdf");
 });
 
 test("template preview stays on the same page", async ({ page }) => {
@@ -190,6 +210,13 @@ test("template preview stays on the same page", async ({ page }) => {
   await expect(preview).toHaveCount(0);
 });
 
+test("skips login in development mode", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Log in" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Log out" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Set up Documents/ })).toBeVisible();
+});
+
 test("asks for the ohho96 folder before using the app", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Set up Documents/ })).toBeVisible();
@@ -204,8 +231,8 @@ test("fill sheet columns follow the chosen script and accept spreadsheet paste",
   await expect(page.getByText("Driver 1 Driver #", { exact: true })).toBeVisible();
   await expect(page.getByText("Driver 1 Name", { exact: true })).toBeVisible();
   await expect(page.getByText("Driver 1 Phone", { exact: true })).toBeVisible();
-  await expect(page.getByText("Date", { exact: true })).toBeVisible();
-  await expect(page.getByText("Reference", { exact: true })).toBeVisible();
+  await expect(page.getByText("Office Date", { exact: true })).toBeVisible();
+  await expect(page.getByText("Office Reference", { exact: true })).toBeVisible();
 
   const table = page.locator(".tabulator");
   await expect(table).toBeVisible();

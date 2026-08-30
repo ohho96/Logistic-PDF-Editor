@@ -9,10 +9,12 @@ import { localScriptStore } from "../lib/local-script-store";
 interface LocalDriverContextValue {
   ready: boolean;
   folderConnected: boolean;
+  hasSavedFolder: boolean;
   storageLocationLabel: string;
   supportsDocumentsFolder: boolean;
   connectDocumentsFolder: () => Promise<void>;
-  importOhhoFile: (file: File) => Promise<void>;
+  reconnectSavedFolder: () => Promise<void>;
+  importOhhoFile: (file: File) => Promise<DriverImportSummary>;
   importDriversSpreadsheet: (file: File) => Promise<DriverImportSummary>;
   exportOhhoFile: () => void;
   exportCsvFile: () => void;
@@ -27,6 +29,7 @@ export function LocalDriverProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [ready, setReady] = useState(false);
   const [folderConnected, setFolderConnected] = useState(false);
+  const [hasSavedFolder, setHasSavedFolder] = useState(false);
   const [storageLocationLabel, setStorageLocationLabel] = useState("");
 
   useEffect(() => {
@@ -43,11 +46,13 @@ export function LocalDriverProvider({ children }: { children: ReactNode }) {
         }
         setReady(true);
         setFolderConnected(localDriverStore.isFolderConnected);
+        setHasSavedFolder(localDriverStore.hasSavedFolder);
         setStorageLocationLabel(localDriverStore.storageLocationLabel);
       });
 
     const unsubscribe = localDriverStore.subscribe(() => {
       setFolderConnected(localDriverStore.isFolderConnected);
+      setHasSavedFolder(localDriverStore.hasSavedFolder);
       setStorageLocationLabel(localDriverStore.storageLocationLabel);
     });
 
@@ -79,9 +84,11 @@ export function LocalDriverProvider({ children }: { children: ReactNode }) {
     () => ({
       ready,
       folderConnected,
+      hasSavedFolder,
       storageLocationLabel,
       supportsDocumentsFolder: localDriverStore.supportsDocumentsFolder,
       connectDocumentsFolder: () => localDriverStore.connectDocumentsFolder(),
+      reconnectSavedFolder: () => localDriverStore.reconnectSavedFolder(),
       importOhhoFile: (file) => localDriverStore.importOhhoFile(file),
       importDriversSpreadsheet: (file) =>
         localDriverStore.importDriversFromSpreadsheet(file, LOCAL_ACTOR),
@@ -91,7 +98,7 @@ export function LocalDriverProvider({ children }: { children: ReactNode }) {
       docs: localDocStore,
       scripts: localScriptStore,
     }),
-    [ready, folderConnected, storageLocationLabel],
+    [ready, folderConnected, hasSavedFolder, storageLocationLabel],
   );
 
   return <LocalDriverContext.Provider value={value}>{children}</LocalDriverContext.Provider>;

@@ -12,6 +12,7 @@ import {
   parseDriverImportGrid,
   type DriverImportSummary,
 } from "./driver-import";
+import { mergeStoredDrivers, parseSharedDriverFile, serializeDriverShare } from "./driver-merge";
 import {
   OHHO_APP_FOLDER_NAME,
   OHHO_DRIVERS_CSV_FILENAME,
@@ -28,7 +29,13 @@ import {
   type OhhoStoredDriver,
   type OhhoStoredSignatureAsset,
 } from "./ohho-format";
-import { clearOhhoWorkspace, ensureOhhoWorkspace } from "./ohho-workspace";
+import {
+  clearOhhoWorkspace,
+  ensureOhhoWorkspace,
+  firstParsableText,
+  readTextFilePair,
+  writeTextFile,
+} from "./ohho-workspace";
 import { localDocStore } from "./local-doc-store";
 import { localScriptStore } from "./local-script-store";
 
@@ -148,16 +155,28 @@ export class FolderSetupCancelledError extends Error {
   }
 }
 
+export class FolderPermissionDeniedError extends Error {
+  constructor() {
+    super("Folder permission was not granted");
+    this.name = "FolderPermissionDeniedError";
+  }
+}
+
 export class LocalDriverStore {
   private file: OhhoDriverFile = createEmptyOhhoFile();
   private directoryHandle: FileSystemDirectoryHandle | null = null;
-  private fileHandle: FileSystemFileHandle | null = null;
+  private savedHandle: FileSystemDirectoryHandle | null = null;
+  private persistChain: Promise<void> = Promise.resolve();
   private signatureUrls = new Map<string, string>();
   private listeners = new Set<StoreListener>();
   private storageLabel = "not connected";
 
   get isFolderConnected(): boolean {
     return this.directoryHandle !== null;
+  }
+
+  get hasSavedFolder(): boolean {
+    return this.savedHandle !== null;
   }
 
   get storageLocationLabel(): string {
@@ -263,20 +282,15 @@ export class LocalDriverStore {
 
   private async persistToDisk(): Promise<void> {
     this.requireFolder();
-    const serialized = serializeOhhoFile(this.file);
-
-    if (!this.fileHandle && this.directoryHandle) {
-      this.fileHandle = await this.directoryHandle.getFileHandle(OHHO_DRIVERS_FILENAME, {
-        create: true,
-      });
+    const directory = this.directoryHandle;
+    if (!directory) {
+      throw new Error(`Connect ${DISK_FOLDER_LABEL} before saving driver data`);
     }
-    if (!this.fileHandle) {
-      throw new Error(`Could not open ${OHHO_DRIVERS_FILENAME}`);
-    }
-
-    const writable = await this.fileHandle.createWritable();
-    await writable.write(serialized);
-    await writable.close();
+    const run = this.persistChain.then(() =>
+      writeTextFile(directory, OHHO_DRIVERS_FILENAME, serializeOhhoFile(this.file)),
+    );
+    this.persistChain = run.catch(() => undefined);
+    await run;
   }
 
   async initialize(): Promise<void> {
@@ -291,6 +305,7 @@ export class LocalDriverStore {
     }
 
     const savedHandle = await loadDirectoryHandle();
+    this.savedHandle = savedHandle;
     if (!savedHandle) {
       this.file = createEmptyOhhoFile();
       this.storageLabel = "not connected";
@@ -311,6 +326,20 @@ export class LocalDriverStore {
     await this.useAppFolder(savedHandle);
   }
 
+  async reconnectSavedFolder(): Promise<void> {
+    if (!this.savedHandle) {
+      await this.connectDocumentsFolder();
+      return;
+    }
+    if (typeof this.savedHandle.requestPermission === "function") {
+      const permission = await this.savedHandle.requestPermission({ mode: "readwrite" });
+      if (permission !== "granted") {
+        throw new FolderPermissionDeniedError();
+      }
+    }
+    await this.useAppFolder(this.savedHandle);
+  }
+
   async connectDocumentsFolder(): Promise<void> {
     if (!supportsFileSystemAccess()) {
       throw new Error(
@@ -325,6 +354,7 @@ export class LocalDriverStore {
         startIn: "documents",
       });
       const appFolder = await this.ensureOhhoAppFolder(selected);
+      this.savedHandle = appFolder;
       await saveDirectoryHandle(appFolder);
       await this.useAppFolder(appFolder);
     } catch (error) {
@@ -345,15 +375,21 @@ export class LocalDriverStore {
     }
 
     this.directoryHandle = appFolder;
+    this.savedHandle = appFolder;
     await ensureOhhoWorkspace(appFolder);
-    this.fileHandle = await appFolder.getFileHandle(OHHO_DRIVERS_FILENAME, { create: true });
-    const file = await this.fileHandle.getFile();
-    if (file.size === 0) {
+    const { main, tmp } = await readTextFilePair(appFolder, OHHO_DRIVERS_FILENAME);
+    const parsed = firstParsableText([main, tmp], parseOhhoFile);
+    if (parsed) {
+      this.file = parsed;
+      if (firstParsableText([main], parseOhhoFile) === null) {
+        await this.persistToDisk();
+      }
+    } else {
       const migrated = await this.readLegacyDriversFile(directoryHandle, appFolder);
       this.file = migrated ?? consumePendingLegacyBackup() ?? createEmptyOhhoFile();
-      await this.persistToDisk();
-    } else {
-      this.file = parseOhhoFile(await file.text());
+      if (this.file.drivers.length > 0) {
+        await this.persistToDisk();
+      }
     }
 
     await localDocStore.reload().catch((error: unknown) => {
@@ -367,16 +403,31 @@ export class LocalDriverStore {
     this.notify();
   }
 
-  async importOhhoFile(file: File): Promise<void> {
+  async importOhhoFile(file: File): Promise<DriverImportSummary> {
     this.requireFolder();
-    const raw = await file.text();
-    this.setFile(parseOhhoFile(raw));
+    const incoming = parseSharedDriverFile(await file.text());
+    const merged = mergeStoredDrivers(
+      this.file.drivers,
+      incoming,
+      "local",
+      new Date().toISOString(),
+      () => crypto.randomUUID(),
+    );
+    this.setFile({
+      ...this.file,
+      drivers: merged.drivers,
+    });
     await this.persistToDisk();
-    this.notify();
+    return {
+      added: merged.added,
+      updated: merged.updated,
+      unchanged: merged.unchanged,
+      skipped: [],
+    };
   }
 
   exportOhhoFile(): void {
-    const blob = new Blob([serializeOhhoFile(this.file)], { type: "application/json" });
+    const blob = new Blob([serializeDriverShare(this.file.drivers)], { type: "application/json" });
     this.downloadBlob(blob, OHHO_DRIVERS_FILENAME);
   }
 
@@ -413,6 +464,7 @@ export class LocalDriverStore {
     return {
       added: merged.added,
       updated: merged.updated,
+      unchanged: merged.unchanged,
       skipped: parsed.skipped,
     };
   }

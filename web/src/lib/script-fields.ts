@@ -1,5 +1,5 @@
 import type { DriverProfile, ScriptSlot, ScriptSlotKind } from "@logistic-pdf/shared-types";
-import { splitDriverName } from "./driver-name";
+import { signInitials, signNameParts, splitDriverName } from "./driver-name";
 import { sanitizeFileName } from "./ohho-format";
 import { DEFAULT_SIGN_FONT_ID, isSignKind, type ScriptFontId } from "./script-fonts";
 
@@ -54,6 +54,12 @@ export const SCRIPT_FIELD_TOOLS: ScriptFieldTool[] = [
     idleClass: "bg-indigo-50 text-indigo-800",
   },
   {
+    kind: "location",
+    label: "Location",
+    activeClass: "bg-teal-600 text-white",
+    idleClass: "bg-teal-50 text-teal-800",
+  },
+  {
     kind: "phone",
     label: "Phone",
     activeClass: "bg-cyan-600 text-white",
@@ -78,12 +84,6 @@ export const SCRIPT_FIELD_TOOLS: ScriptFieldTool[] = [
     idleClass: "bg-rose-50 text-rose-800",
   },
   {
-    kind: "partnerNumber",
-    label: "Partner #",
-    activeClass: "bg-teal-600 text-white",
-    idleClass: "bg-teal-50 text-teal-800",
-  },
-  {
     kind: "text",
     label: "Other",
     activeClass: "bg-gray-700 text-white",
@@ -97,8 +97,27 @@ export const SCRIPT_FIELD_TOOLS: ScriptFieldTool[] = [
   },
 ];
 
+const SCRIPT_FIELD_LABELS: Record<ScriptSlotKind, string> = {
+  signature: "Signature",
+  initials: "Initials",
+  name: "Name",
+  firstName: "First name",
+  lastName: "Last name",
+  date: "Date",
+  reference: "Reference",
+  location: "Location",
+  phone: "Phone",
+  driverNumber: "Driver #",
+  truckNumber: "Truck #",
+  truckPlate: "Plate",
+  partnerNumber: "Partner #",
+  text: "Other",
+  prefill: "Pre-filled",
+};
+
 const KEYWORD_KIND_ORDER: ScriptSlotKind[] = [
   "reference",
+  "location",
   "name",
   "firstName",
   "lastName",
@@ -137,12 +156,70 @@ export function isDriverOwnedKind(kind: ScriptSlotKind): boolean {
   return DRIVER_OWNED_KINDS.includes(kind);
 }
 
-export function defaultDriverForKind(kind: ScriptSlotKind): 0 | 1 | 2 {
-  return isDriverOwnedKind(kind) ? 1 : 0;
+export type ScriptSlotPerson = 0 | 1 | 2 | "office";
+
+export const SCRIPT_PEOPLE: ScriptSlotPerson[] = [0, 1, 2, "office"];
+
+export function defaultPersonForKind(kind: ScriptSlotKind): ScriptSlotPerson {
+  return isDriverOwnedKind(kind) ? 0 : "office";
+}
+
+export function slotPerson(slot: Pick<ScriptSlot, "driverIndex">): ScriptSlotPerson {
+  if (slot.driverIndex === 0 || slot.driverIndex === 1 || slot.driverIndex === 2) {
+    return slot.driverIndex;
+  }
+  return "office";
+}
+
+export function parseScriptPerson(raw: string): ScriptSlotPerson {
+  if (raw === "0") {
+    return 0;
+  }
+  if (raw === "1") {
+    return 1;
+  }
+  if (raw === "2") {
+    return 2;
+  }
+  return "office";
+}
+
+export function personLabel(person: ScriptSlotPerson): string {
+  if (person === "office") {
+    return "Office";
+  }
+  return `Driver ${person}`;
+}
+
+export function personOptionLabel(person: ScriptSlotPerson): string {
+  if (person === "office") {
+    return "Office (dispatcher / CSR)";
+  }
+  return personLabel(person);
+}
+
+export function personSelectValue(person: ScriptSlotPerson): string {
+  return String(person);
 }
 
 export function scriptFieldLabel(kind: ScriptSlotKind): string {
-  return SCRIPT_FIELD_TOOLS.find((tool) => tool.kind === kind)?.label ?? kind;
+  return SCRIPT_FIELD_LABELS[kind] ?? kind;
+}
+
+export function scriptInputPlaceholder(kind: ScriptSlotKind): string {
+  if (kind === "reference") {
+    return "Container, Load #, …";
+  }
+  if (kind === "location") {
+    return "City, yard, address, …";
+  }
+  if (kind === "text") {
+    return "Enter value";
+  }
+  if (isSignKind(kind)) {
+    return "Type name or initials";
+  }
+  return "Enter value";
 }
 
 export function slotReference(slot: ScriptSlot): string {
@@ -177,45 +254,54 @@ export function slotDisplayLabel(slot: ScriptSlot): string {
   }
   const value = slotPrefill(slot);
   if (value) {
-    return `${placementLabel(slot.kind, slot.driverIndex)}: ${value}`;
+    return `${placementLabel(slot.kind, slotPerson(slot))}: ${value}`;
   }
-  return placementLabel(slot.kind, slot.driverIndex);
+  return placementLabel(slot.kind, slotPerson(slot));
 }
 
 export function placementLabel(
   kind: ScriptSlotKind,
-  driverIndex: 1 | 2 | undefined,
+  person: ScriptSlotPerson,
 ): string {
   const kindLabel = scriptFieldLabel(kind);
-  if (driverIndex === 1 || driverIndex === 2) {
-    return `Driver ${driverIndex} ${kindLabel}`;
+  if (person === "office") {
+    return `Office ${kindLabel}`;
   }
-  return kindLabel;
+  return `Driver ${person} ${kindLabel}`;
 }
 
 export function slotGroupKey(slot: ScriptSlot): string {
-  return `${slot.kind}::${slot.driverIndex ?? 0}::${slotReference(slot)}`;
+  return `${slot.kind}::${slotPerson(slot)}::${slotReference(slot)}`;
+}
+
+export function scriptDriverIndexes(slots: ScriptSlot[]): Array<0 | 1 | 2> {
+  const used = new Set<0 | 1 | 2>();
+  for (const slot of slots) {
+    const person = slotPerson(slot);
+    if (person !== "office") {
+      used.add(person);
+    }
+  }
+  return ([0, 1, 2] as const).filter((index) => used.has(index));
 }
 
 export function scriptMaxDrivers(slots: ScriptSlot[]): number {
-  let max = 0;
-  for (const slot of slots) {
-    if (slot.driverIndex === 1 || slot.driverIndex === 2) {
-      max = Math.max(max, slot.driverIndex);
-    }
-  }
-  return max;
+  return scriptDriverIndexes(slots).length;
 }
 
 export function slotsForDriverCount(slots: ScriptSlot[], driverCount: number): ScriptSlot[] {
-  return slots.filter((slot) => !slot.driverIndex || slot.driverIndex <= driverCount);
+  const allowed = new Set(scriptDriverIndexes(slots).slice(0, driverCount));
+  return slots.filter((slot) => {
+    const person = slotPerson(slot);
+    return person === "office" || allowed.has(person);
+  });
 }
 
 export interface ScriptInputGroup {
   key: string;
   ref: string;
   kind: ScriptSlotKind;
-  driverIndex?: 1 | 2;
+  driverIndex: ScriptSlotPerson;
   slots: ScriptSlot[];
 }
 
@@ -232,7 +318,7 @@ export function groupSlotsForInput(slots: ScriptSlot[]): ScriptInputGroup[] {
       key,
       ref: slotReference(slot),
       kind: slot.kind,
-      driverIndex: slot.driverIndex,
+      driverIndex: slotPerson(slot),
       slots: [slot],
     });
   }
@@ -243,7 +329,7 @@ export function groupDisplayName(group: ScriptInputGroup, groups: ScriptInputGro
   const first = group.slots[0];
   const base = first ? slotDisplayLabel(first) : group.ref || scriptFieldLabel(group.kind);
   const peers = groups.filter(
-    (item) => item.kind === group.kind && (item.driverIndex ?? 0) === (group.driverIndex ?? 0),
+    (item) => item.kind === group.kind && item.driverIndex === group.driverIndex,
   );
   if (peers.length <= 1) {
     return base;
@@ -303,8 +389,11 @@ export function defaultSlotValue(kind: ScriptSlotKind, driver?: ScriptDriverPref
   if (!driver) {
     return "";
   }
-  if (kind === "name" || kind === "signature") {
+  if (kind === "name") {
     return driver.name;
+  }
+  if (kind === "signature") {
+    return signNameParts(driver).name;
   }
   if (kind === "firstName") {
     return driver.firstName?.trim() || splitDriverName(driver.name).firstName;
@@ -313,7 +402,7 @@ export function defaultSlotValue(kind: ScriptSlotKind, driver?: ScriptDriverPref
     return driver.lastName?.trim() || splitDriverName(driver.name).lastName;
   }
   if (kind === "initials") {
-    return driver.initials?.trim() || initialsFromName(driver.name);
+    return signInitials(driver);
   }
   if (kind === "phone") {
     return driver.phoneNumber;
@@ -346,12 +435,12 @@ export function defaultSlotValues(
 
 export function defaultGroupValues(
   groups: ScriptInputGroup[],
-  driver1?: ScriptDriverPrefill,
-  driver2?: ScriptDriverPrefill,
+  drivers: Partial<Record<0 | 1 | 2, ScriptDriverPrefill>> = {},
 ): Record<string, string> {
   const values: Record<string, string> = {};
   for (const group of groups) {
-    const driver = group.driverIndex === 2 ? driver2 : driver1;
+    const person = group.driverIndex;
+    const driver = person === "office" ? undefined : drivers[person];
     values[group.key] = groupPrefill(group) || defaultSlotValue(group.kind, driver);
   }
   return values;

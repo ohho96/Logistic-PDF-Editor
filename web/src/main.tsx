@@ -8,6 +8,8 @@ import { DriverManagementPage } from "./pages/DriverManagementPage";
 import { FillPage } from "./pages/FillPage";
 import { InitialDocumentsPage } from "./pages/InitialDocumentsPage";
 import { ScriptsPage } from "./pages/ScriptsPage";
+import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { ConvertPage } from "./pages/ConvertPage";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -18,11 +20,20 @@ createRoot(document.getElementById("root")!).render(
       <LocalDriverProvider>
         <BrowserRouter>
           <Routes>
+            <Route path="/callback" element={<AuthCallbackPage />} />
             <Route
               path="/"
               element={
                 <ProtectedRoute>
                   <FillPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/convert"
+              element={
+                <ProtectedRoute>
+                  <ConvertPage />
                 </ProtectedRoute>
               }
             />
