@@ -1,64 +1,90 @@
 # Logistic PDF Editor
 
-Local-only web app for filling the same logistics PDF and JPG templates every load. Files stay in `Documents/ohho96` on this computer. There is no backend, database, or file-sync service.
+A browser app for filling **the same logistics paperwork every load**: rate confirmations, BOLs, PODs, gate/interchange forms, driver packets. You mark the fields on your own PDF or JPG form once, then stamp a new copy for each load and driver in seconds.
+
+Everything stays **on your computer**, in a folder you pick (`Documents/ohho96` by default). There is no backend, database, or file-sync service.
+
+> **Using an AI assistant (ChatGPT, Gemini, Copilot, Claude, Cursor…) to adapt this for your company or TMS?**
+> Give it [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) first. It explains the code layout, the data model, and step-by-step recipes for connecting a TMS export.
+
+---
 
 ## What it does
 
-- Save templates in `Documents/ohho96/doc/`
-- Mark reusable fields (signature, initials, name, date, load/container, truck) as a script
-- Fill from the driver list and download a stamped copy
-- Convert Word, Excel, JPG, or PNG files to PDF (choose or drop one or many)
-- Keep a second copy in `Documents/ohho96/out/`
-- Store driver names, phones, initials, and signatures in `Documents/ohho96/Driver.ohho96`
+| Page | What you do there |
+| --- | --- |
+| **Templates** | Save the blank forms you reuse (PDF, JPG) |
+| **Scripts** | Draw boxes on a template for signature, initials, name, date, load/container #, truck #, plate, etc. |
+| **Fill** | Pick drivers, paste rows from Excel / Google Sheets / a TMS export, download stamped copies |
+| **Convert** | Turn Word, Excel, JPG, or PNG files into PDFs (one or many) |
+| **Drivers** | Keep driver names, phones, truck info, initials, and signatures; import from CSV/Excel |
 
-Unlike Adobe Fill & Sign or Smallpdf, this is built for repeating the same rate con / BOL / POD with a new load number and driver. Unlike a TMS BOL generator, it stamps *your* existing forms instead of replacing them.
+Unlike Adobe Fill & Sign or Smallpdf, this is built for repeating the same form with a new load number and driver. Unlike a TMS BOL generator, it stamps **your existing forms** instead of replacing them.
 
-## Quick start
+### Where files live
 
-- Node.js 20+
-- pnpm 9+
-- Chrome or Edge (folder access)
+```
+Documents/ohho96/
+├── doc/            your blank templates + doc.ohho96 (catalog)
+├── scripts/        field layouts (one JSON file per script)
+├── out/            a second copy of every stamped file
+└── Driver.ohho96   drivers, saved signatures/initials, and fill sheets (JSON)
+```
+
+Driver signatures are stored in plain files on that computer. Treat the folder like any other folder holding driver personal info.
+
+---
+
+## Quick start (local, no login)
+
+You need **Node.js 20+**, **pnpm 9+**, and **Chrome or Edge** (the app uses the File System Access API, which Firefox and Safari don't support).
 
 ```bash
 pnpm install
-./run.sh
+./run.sh          # starts http://localhost:5173
+./reset.sh        # stops it
 ```
 
-Open http://localhost:5173, select the `ohho96` folder inside Documents, then use Fill, Convert, Templates, Scripts, and Drivers.
+Open http://localhost:5173 and choose (or create) the `ohho96` folder inside Documents.
 
-Stop with `./reset.sh`.
+On Windows, run the same commands in Git Bash or WSL, or just use `pnpm dev`.
 
-## Login
+### Checks
 
-`./run.sh` (development) has no login or logout.
+```bash
+pnpm typecheck
+pnpm lint
+pnpm test                                   # unit tests (Vitest)
+pnpm --filter @logistic-pdf/web test:e2e    # browser tests (Playwright)
+```
 
-Production at **https://pdf.ohho96.com** sends people to the shared Cognito Hosted UI at **https://auth.ohho96.com**. There is no public Sign up. Create users in Cognito after you deploy. Files still stay in `Documents/ohho96`.
+---
 
-Set `VITE_DISABLE_AUTH=true` only if you need a production build without login.
+## Optional: host it on AWS with a login
 
-## Deploy to AWS
-
-`ohho96.com` is the company apex for multiple apps:
+Local mode is enough for one computer. If you want a shared URL with sign-in, `infra/` is an AWS CDK app that deploys:
 
 | URL | What it is |
 | --- | --- |
-| https://ohho96.com | Hub (links to each app) |
-| https://pdf.ohho96.com | This paperwork app |
-| https://auth.ohho96.com | Shared Cognito Hosted UI |
+| `https://<your-domain>` | Small hub page linking to each app |
+| `https://pdf.<your-domain>` | This app (static files on S3 + CloudFront) |
+| `https://auth.<your-domain>` | Cognito Hosted UI sign-in (no public sign-up) |
 
-No ECS, no database, no API. Each person still picks their local `ohho96` folder in Chrome or Edge.
+There is still no server or database. Each person picks their own local folder in Chrome or Edge; files never go to AWS.
 
-This Mac already knows AWS **account** `580811841196` and **region** `us-west-2` (`~/.aws/config`). It does **not** have an access key or console password stored. Sign in as that account (or an IAM user in it), then create an access key if `aws sts get-caller-identity` fails.
+**Prerequisites:** an AWS account, AWS CLI credentials (`aws sts get-caller-identity` works), and a Route 53 public hosted zone for your domain.
 
 ```bash
-aws sts get-caller-identity
+export SITE_DOMAIN=example.com          # your domain
+export HOSTED_ZONE_ID=Z0123456789ABC    # Route 53 hosted zone ID for that domain
+export CDK_DEFAULT_REGION=us-west-2     # optional
 
 ./infra/scripts/deploy.sh
 ```
 
-The script prints **PdfUrl** / **WebUrl**. Open https://pdf.ohho96.com. The first deploy of `auth.ohho96.com` can take several minutes before Hosted UI answers.
+If you don't set `SITE_DOMAIN`, the stack deploys the original `ohho96.com` setup, which only works in the owner's AWS account.
 
-Create an end user (they set a new password on first sign-in):
+The first deploy of the `auth.` domain can take several minutes. Then create users (they set a new password on first sign-in):
 
 ```bash
 aws cognito-idp admin-create-user \
@@ -68,7 +94,24 @@ aws cognito-idp admin-create-user \
     --output text)" \
   --username dispatcher1 \
   --temporary-password 'ChangeMe1' \
-  --user-attributes Name=email,Value=dispatcher1@ohho96.com Name=email_verified,Value=true
+  --user-attributes Name=email,Value=dispatcher1@example.com Name=email_verified,Value=true
 ```
 
-Future ohho96 apps should reuse the exported `Ohho96UserPoolId`, `Ohho96UserPoolArn`, and `Ohho96HostedUiDomain`, then add their own app client and subdomain.
+Set `VITE_DISABLE_AUTH=true` at build time if you want a hosted build with no login.
+
+---
+
+## Project layout
+
+```
+web/                    React + Vite app (all the real logic)
+  src/pages/            Fill, Scripts, Templates, Drivers, Convert, Login
+  src/lib/              PDF stamping, field model, driver import, local storage
+packages/shared-types/  TypeScript types shared across the app
+infra/                  Optional AWS CDK deployment
+docs/AI_GUIDE.md        Guide for AI assistants adapting this project
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

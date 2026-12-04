@@ -13,10 +13,17 @@ import type { Construct } from "constructs";
 
 const infraRoot = path.dirname(fileURLToPath(import.meta.url));
 
-export const SITE_DOMAIN = "ohho96.com";
+// Deploying under your own domain? Set SITE_DOMAIN and HOSTED_ZONE_ID
+// (your Route 53 public hosted zone for that domain) before ./infra/scripts/deploy.sh.
+// The defaults below are the original ohho96.com deployment.
+export const SITE_DOMAIN = process.env.SITE_DOMAIN ?? "ohho96.com";
 export const PDF_HOST = `pdf.${SITE_DOMAIN}`;
 export const AUTH_HOST = `auth.${SITE_DOMAIN}`;
-export const HOSTED_ZONE_ID = "Z10219532OGBSN4ZMEUYI";
+export const HOSTED_ZONE_ID = process.env.HOSTED_ZONE_ID ?? "Z10219532OGBSN4ZMEUYI";
+
+if (process.env.SITE_DOMAIN && !process.env.HOSTED_ZONE_ID) {
+  throw new Error("SITE_DOMAIN is set, so HOSTED_ZONE_ID must be set too (Route 53 hosted zone for that domain).");
+}
 
 function spaErrorResponses(): cloudfront.ErrorResponse[] {
   return [

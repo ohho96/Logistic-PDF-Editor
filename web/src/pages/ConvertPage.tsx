@@ -196,12 +196,11 @@ export function ConvertPage() {
             aria-label="Files to convert to PDF"
             className="hidden"
             onChange={(event) => {
-              const selected = event.target.files;
+              // Copy the files out before resetting the input: `files` is a live
+              // FileList, and clearing `value` empties it in Chromium.
+              const selected = event.target.files ? filesFromList(event.target.files) : [];
               event.target.value = "";
-              if (!selected) {
-                return;
-              }
-              void addFiles(filesFromList(selected));
+              void addFiles(selected);
             }}
           />
         </div>
