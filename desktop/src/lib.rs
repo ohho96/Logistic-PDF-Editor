@@ -4,6 +4,7 @@ pub mod convert;
 pub mod drivers;
 pub mod fields;
 pub mod fill;
+pub mod grid;
 pub mod model;
 pub mod names;
 pub mod pdf;

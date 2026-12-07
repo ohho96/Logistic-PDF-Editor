@@ -6,6 +6,7 @@ mod fill;
 mod scripts;
 mod settings;
 mod setup;
+mod sheet;
 mod templates;
 pub mod theme;
 

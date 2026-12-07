@@ -7,10 +7,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, FontFamily, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
-use egui_extras::{Column, TableBuilder};
 
+use super::sheet::{SheetEnv, SheetState, Status};
 use super::{Data, Nav, PageTextures, Settings, Toasts, theme};
-use crate::fields::{SIGN_FONTS, generated_file_name, kind_hint};
+use crate::fields::{SIGN_FONTS, generated_file_name};
 use crate::fill::{
     FillColumn, apply_driver_prefill, apply_paste, build_fill_values, columns_for_script, create_row, row_error,
     sheet_for_script, upsert_sheet,
@@ -29,9 +29,8 @@ pub struct FillState {
     rows: Vec<FillRow>,
     columns: Vec<FillColumn>,
     loaded_for: Option<String>,
-    selected_row: usize,
+    grid: SheetState,
     preview_page: usize,
-    focused: Option<(usize, usize)>,
     dirty_at: Option<Instant>,
     sign_font: String,
     merge: bool,
@@ -46,9 +45,8 @@ impl FillState {
             rows: Vec::new(),
             columns: Vec::new(),
             loaded_for: None,
-            selected_row: 0,
+            grid: SheetState::default(),
             preview_page: 0,
-            focused: None,
             dirty_at: None,
             sign_font: crate::fields::DEFAULT_SIGN_FONT.to_string(),
             merge: false,
@@ -89,13 +87,14 @@ impl FillState {
         self.columns = columns_for_script(script);
         self.rows = sheet_for_script(&data.drivers.fills, &script.script_id, &self.columns);
         self.loaded_for = Some(script.script_id.clone());
-        self.selected_row = 0;
+        self.grid.reset();
         self.preview_page = 0;
-        self.focused = None;
     }
 }
 
 fn paste_text(state: &mut FillState, data: &Data, text: &str, start_row: usize, start_col: usize) -> usize {
+    state.grid.snapshot(&state.rows);
+    state.grid.select(crate::grid::Cell::new(start_row, start_col));
     state.rows = apply_paste(&state.columns, &state.rows, text, start_row, start_col, &data.drivers.drivers);
     state.touch();
     crate::fill::parse_spreadsheet_text(text).len()
@@ -252,8 +251,7 @@ pub fn show(
     theme::in_rect(ui, center, "fill-sheet", |ui| {
         toolbar(ui, state, data, toasts, &script);
         ui.add_space(4.0);
-        handle_paste_shortcut(ui, state, data);
-        table(ui, state, data, toasts, &script);
+        sheet(ui, state, data, toasts, &script);
     });
     theme::in_rect(ui, right, "fill-preview", |ui| preview(ui, state, data, textures, &script));
     theme::finish_columns(ui, full);
@@ -269,8 +267,9 @@ pub fn show(
 fn toolbar(ui: &mut Ui, state: &mut FillState, data: &mut Data, toasts: &mut Toasts, script: &StoredScript) {
     ui.horizontal(|ui| {
         if ui.button("+ Add row").clicked() {
+            state.grid.snapshot(&state.rows);
             state.rows.push(create_row(&state.columns));
-            state.selected_row = state.rows.len() - 1;
+            state.grid.select(crate::grid::Cell::new(state.rows.len() - 1, 0));
             state.touch();
         }
         if ui.button("📋 Paste rows").on_hover_text("Copy cells in Excel/Sheets (include the header row to match columns by name), then click here or press Ctrl+V.").clicked() {
@@ -305,17 +304,19 @@ fn toolbar(ui: &mut Ui, state: &mut FillState, data: &mut Data, toasts: &mut Toa
             }
         ui.menu_button("More", |ui| {
             if ui.button("Clear all rows").clicked() {
+                state.grid.snapshot(&state.rows);
                 state.rows = vec![create_row(&state.columns)];
-                state.selected_row = 0;
+                state.grid.select(crate::grid::Cell::default());
                 state.touch();
                 ui.close();
             }
             if ui.button("Remove empty rows").clicked() {
+                state.grid.snapshot(&state.rows);
                 state.rows.retain(|row| !is_blank(row));
                 if state.rows.is_empty() {
                     state.rows.push(create_row(&state.columns));
                 }
-                state.selected_row = 0;
+                state.grid.select(crate::grid::Cell::default());
                 state.touch();
                 ui.close();
             }
@@ -339,183 +340,53 @@ fn toolbar(ui: &mut Ui, state: &mut FillState, data: &mut Data, toasts: &mut Toa
     });
 }
 
-/// Ctrl+V with spreadsheet data pastes into the grid instead of one cell.
-fn handle_paste_shortcut(ui: &mut Ui, state: &mut FillState, data: &Data) {
-    let pasted = ui.input(|i| {
-        i.events.iter().find_map(|event| match event {
-            egui::Event::Paste(text) if text.contains('\t') || text.trim_end().contains('\n') => Some(text.clone()),
-            _ => None,
-        })
+/// Saves the rows as one generated copy each (in the foreground for one row).
+fn generate_rows(state: &mut FillState, data: &mut Data, toasts: &mut Toasts, script: &StoredScript, rows: Vec<usize>) {
+    if rows.len() != 1 {
+        generate_all(state, data, toasts, script, rows);
+        return;
+    }
+    let index = rows[0];
+    let result = prepare(data, script).and_then(|prepared| {
+        let (name, bytes) = stamp_row(&prepared, &state.rows[index], &state.sign_font)?;
+        data.ws.save_output(&name, &bytes)
     });
-    let Some(text) = pasted else { return };
-    let (row, col) =
-        state.focused.unwrap_or_else(|| (state.rows.iter().position(is_blank).unwrap_or(state.rows.len()), 0));
-    ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
-    paste_text(state, data, &text, row, col);
-    ui.memory_mut(|m| m.surrender_focus(egui::Id::NULL));
-    state.focused = None;
+    match result {
+        Ok(path) => toasts.file(format!("Saved {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")), path),
+        Err(error) => toasts.error(format!("Row {}: {error}", index + 1)),
+    }
 }
 
-fn table(ui: &mut Ui, state: &mut FillState, data: &mut Data, toasts: &mut Toasts, script: &StoredScript) {
+fn sheet(ui: &mut Ui, state: &mut FillState, data: &mut Data, toasts: &mut Toasts, script: &StoredScript) {
     let p = theme::palette(ui);
     let columns = state.columns.clone();
-    let mut remove = None;
-    let mut generate = None;
-    let mut focused = None;
     let drivers = data.drivers.drivers.clone();
-
-    theme::card(ui).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
-            TableBuilder::new(ui)
-                .striped(true)
-                .resizable(true)
-                .auto_shrink([false, false])
-                .cell_layout(Layout::left_to_right(Align::Center))
-                .column(Column::exact(88.0))
-                .columns(Column::initial(150.0).at_least(70.0).clip(true), columns.len())
-                .column(Column::initial(160.0).at_least(110.0))
-                .header(30.0, |mut header| {
-                    header.col(|ui| {
-                        ui.label(RichText::new("#").small().color(p.muted));
-                    });
-                    for column in &columns {
-                        header.col(|ui| {
-                            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 3.5, theme::kind_color(&column.kind));
-                            ui.label(RichText::new(&column.title).strong().size(12.5))
-                                .on_hover_text(kind_hint(&column.kind));
-                        });
-                    }
-                    header.col(|ui| {
-                        ui.label(RichText::new("Status").small().color(p.muted));
-                    });
-                })
-                .body(|mut body| {
-                    for row_index in 0..state.rows.len() {
-                        let selected = row_index == state.selected_row;
-                        body.row(34.0, |mut row| {
-                            row.col(|ui| {
-                                let (badge, response) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), Sense::click());
-                                let (fill, text) =
-                                    if selected { (theme::BRAND, Color32::WHITE) } else { (p.surface_alt, p.muted) };
-                                ui.painter().rect_filled(badge, 6, fill);
-                                ui.painter().text(
-                                    badge.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    format!("{}", row_index + 1),
-                                    FontId::proportional(12.0),
-                                    text,
-                                );
-                                if response.on_hover_text("Preview this row").clicked() {
-                                    state.selected_row = row_index;
-                                }
-                                let ready = row_error(Some(script), &columns, &state.rows[row_index].values).is_none();
-                                if ui
-                                    .add_enabled(ready && state.job.is_none(), egui::Button::new("⬇").small())
-                                    .on_hover_text("Generate this row")
-                                    .clicked()
-                                {
-                                    generate = Some(row_index);
-                                }
-                                if ui
-                                    .add(egui::Button::new("×").small().frame(false))
-                                    .on_hover_text("Remove row")
-                                    .clicked()
-                                {
-                                    remove = Some(row_index);
-                                }
-                            });
-                            for (col_index, column) in columns.iter().enumerate() {
-                                row.col(|ui| {
-                                    let value = state.rows[row_index].values.entry(column.key.clone()).or_default();
-                                    let edit = egui::TextEdit::singleline(value)
-                                        .id_salt(("cell", row_index, col_index))
-                                        .hint_text(
-                                            RichText::new(if column.kind == SlotKind::DriverNumber {
-                                                "Driver #"
-                                            } else {
-                                                ""
-                                            })
-                                            .color(p.muted),
-                                        )
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::vec2(6.0, 4.0));
-                                    let response = ui.add(edit);
-                                    if response.has_focus() {
-                                        focused = Some((row_index, col_index));
-                                        state.selected_row = row_index;
-                                    }
-                                    if response.changed() {
-                                        state.dirty_at = Some(Instant::now());
-                                    }
-                                    let lookup = matches!(column.kind, SlotKind::DriverNumber | SlotKind::Phone);
-                                    if lookup && response.lost_focus() {
-                                        let values = state.rows[row_index].values.clone();
-                                        state.rows[row_index].values =
-                                            apply_driver_prefill(&columns, &values, &drivers);
-                                        state.dirty_at = Some(Instant::now());
-                                    }
-                                });
-                            }
-                            row.col(|ui| {
-                                let values = &state.rows[row_index].values;
-                                let error = row_error(Some(script), &columns, values);
-                                let matched: Vec<String> = (0..=2u8)
-                                    .filter_map(|i| {
-                                        let col = columns.iter().find(|c| {
-                                            c.kind == SlotKind::DriverNumber
-                                                && c.person == crate::model::Person::Driver(i)
-                                        })?;
-                                        crate::fill::driver_matching_number(&drivers, values.get(&col.key)?)
-                                            .map(|d| d.name.clone())
-                                    })
-                                    .collect();
-                                match (error, matched.is_empty()) {
-                                    (Some(message), _) => {
-                                        ui.label(RichText::new(message).small().color(p.muted));
-                                    }
-                                    (None, false) => {
-                                        ui.label(
-                                            RichText::new(format!("✓ {}", matched.join(", ")))
-                                                .small()
-                                                .color(theme::SUCCESS),
-                                        );
-                                    }
-                                    (None, true) => {
-                                        ui.label(RichText::new("✓ Ready").small().color(theme::SUCCESS));
-                                    }
-                                }
-                            });
-                            if row.response().clicked() {
-                                state.selected_row = row_index;
-                            }
-                        });
-                    }
-                });
-        });
-    });
-    state.focused = focused;
-
-    if let Some(index) = remove {
-        state.rows.remove(index);
-        if state.rows.is_empty() {
-            state.rows.push(create_row(&state.columns));
+    let status = |row: &FillRow| {
+        let values = &row.values;
+        if is_blank(row) {
+            return Status { text: "Enter or paste values".into(), color: p.muted, ready: false };
         }
-        state.selected_row = state.selected_row.min(state.rows.len() - 1);
+        if let Some(message) = row_error(Some(script), &columns, values) {
+            return Status { text: message, color: p.muted, ready: false };
+        }
+        let matched: Vec<String> = (0..=2u8)
+            .filter_map(|i| {
+                let col = columns
+                    .iter()
+                    .find(|c| c.kind == SlotKind::DriverNumber && c.person == crate::model::Person::Driver(i))?;
+                crate::fill::driver_matching_number(&drivers, values.get(&col.key)?).map(|d| d.name.clone())
+            })
+            .collect();
+        let text = if matched.is_empty() { "✓ Ready".to_string() } else { format!("✓ {}", matched.join(", ")) };
+        Status { text, color: theme::SUCCESS, ready: true }
+    };
+    let env = SheetEnv { columns: &columns, drivers: &drivers, busy: state.job.is_some(), status: &status };
+    let output = super::sheet::show(ui, &mut state.grid, &mut state.rows, &env);
+    if output.changed {
         state.touch();
     }
-    if let Some(index) = generate {
-        let result = prepare(data, script).and_then(|prepared| {
-            let (name, bytes) = stamp_row(&prepared, &state.rows[index], &state.sign_font)?;
-            data.ws.save_output(&name, &bytes)
-        });
-        match result {
-            Ok(path) => {
-                toasts.file(format!("Saved {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")), path)
-            }
-            Err(error) => toasts.error(format!("Row {}: {error}", index + 1)),
-        }
+    if let Some(rows) = output.generate {
+        generate_rows(state, data, toasts, script, rows);
     }
 }
 
@@ -601,7 +472,7 @@ fn preview(ui: &mut Ui, state: &mut FillState, data: &mut Data, textures: &mut P
         }
     };
     state.preview_page = state.preview_page.min(sizes.len().saturating_sub(1));
-    let row_index = state.selected_row.min(state.rows.len().saturating_sub(1));
+    let row_index = state.grid.cursor.row.min(state.rows.len().saturating_sub(1));
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("Preview · row {}", row_index + 1)).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

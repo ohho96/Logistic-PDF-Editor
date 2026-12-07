@@ -6,6 +6,7 @@ use crate::fields::{
     default_group_values, default_slot_value, expand_group_values, group_display_name, group_slots,
     group_slots_for_fill, kind_label, placement_label, today,
 };
+use crate::grid::{Cell, Range, compare_values};
 use crate::model::{FillRow, FillSheet, Person, ScriptSlot, SlotKind, StoredDriver, StoredScript, new_id};
 use crate::names::{driver_numbers_look_equal, phones_look_equal};
 
@@ -353,6 +354,96 @@ pub fn fill_down(rows: &mut [FillRow], key: &str, value: &str) {
     }
 }
 
+// ---- Spreadsheet edits on the fill sheet (cells addressed by row/column index) ----
+
+fn is_lookup(kind: &SlotKind) -> bool {
+    matches!(kind, SlotKind::DriverNumber | SlotKind::Phone)
+}
+
+/// Writes cells, adding rows when a cell is below the last one. Rows whose
+/// Driver # or phone changed get their driver details looked up again.
+pub fn set_cells(columns: &[FillColumn], rows: &mut Vec<FillRow>, cells: &[(Cell, String)], drivers: &[StoredDriver]) {
+    let mut lookup_rows = std::collections::BTreeSet::new();
+    for (cell, value) in cells {
+        let Some(column) = columns.get(cell.col) else { continue };
+        while rows.len() <= cell.row {
+            rows.push(create_row(columns));
+        }
+        rows[cell.row].values.insert(column.key.clone(), value.clone());
+        if is_lookup(&column.kind) {
+            lookup_rows.insert(cell.row);
+        }
+    }
+    for row in lookup_rows {
+        rows[row].values = apply_driver_prefill(columns, &rows[row].values, drivers);
+    }
+}
+
+pub fn cell_value(columns: &[FillColumn], rows: &[FillRow], cell: Cell) -> String {
+    columns.get(cell.col).and_then(|column| rows.get(cell.row)?.values.get(&column.key).cloned()).unwrap_or_default()
+}
+
+/// Every cell of `range` set to `value` (blank clears).
+pub fn fill_range(
+    columns: &[FillColumn],
+    rows: &mut Vec<FillRow>,
+    range: Range,
+    value: &str,
+    drivers: &[StoredDriver],
+) {
+    let cells: Vec<(Cell, String)> =
+        range.rows().flat_map(|row| range.cols().map(move |col| (Cell::new(row, col), value.to_string()))).collect();
+    set_cells(columns, rows, &cells, drivers);
+}
+
+/// Ctrl+D: copies the top row of `range` into the rows below it.
+pub fn fill_down_range(columns: &[FillColumn], rows: &mut Vec<FillRow>, range: Range, drivers: &[StoredDriver]) {
+    let cells: Vec<(Cell, String)> = range
+        .rows()
+        .skip(1)
+        .flat_map(|row| range.cols().map(move |col| (Cell::new(row, col), Cell::new(range.start.row, col))))
+        .map(|(cell, from)| (cell, cell_value(columns, rows, from)))
+        .collect();
+    set_cells(columns, rows, &cells, drivers);
+}
+
+/// Sorts rows by one column; blank values stay at the bottom either way.
+pub fn sort_rows(rows: &mut [FillRow], key: &str, descending: bool) {
+    let get = |row: &FillRow| row.values.get(key).cloned().unwrap_or_default();
+    rows.sort_by(|a, b| {
+        let (x, y) = (get(a), get(b));
+        let order = compare_values(&x, &y);
+        if descending && !x.trim().is_empty() && !y.trim().is_empty() { order.reverse() } else { order }
+    });
+}
+
+pub fn insert_rows(columns: &[FillColumn], rows: &mut Vec<FillRow>, at: usize, count: usize) {
+    let at = at.min(rows.len());
+    for _ in 0..count {
+        rows.insert(at, create_row(columns));
+    }
+}
+
+/// Removes rows `first..=last`, keeping at least one (blank) row.
+pub fn delete_rows(columns: &[FillColumn], rows: &mut Vec<FillRow>, first: usize, last: usize) {
+    if first < rows.len() {
+        rows.drain(first..=last.min(rows.len() - 1));
+    }
+    if rows.is_empty() {
+        rows.push(create_row(columns));
+    }
+}
+
+pub fn duplicate_rows(rows: &mut Vec<FillRow>, first: usize, last: usize) {
+    if first >= rows.len() {
+        return;
+    }
+    let last = last.min(rows.len() - 1);
+    let copies: Vec<FillRow> =
+        rows[first..=last].iter().map(|row| FillRow { id: new_id(), values: row.values.clone() }).collect();
+    rows.splice(last + 1..last + 1, copies);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +535,43 @@ mod tests {
         let columns = columns_for_script(&script);
         assert_eq!(row_error(None, &columns, &BTreeMap::new()).as_deref(), Some("Choose a script"));
         assert_eq!(row_error(Some(&script), &columns, &BTreeMap::new()).as_deref(), Some("Enter or paste values"));
+    }
+
+    #[test]
+    fn set_cells_grows_rows_and_looks_up_driver() {
+        let columns = columns_for_script(&bol_script());
+        let mut rows = vec![create_row(&columns)];
+        set_cells(&columns, &mut rows, &[(Cell::new(2, 0), "44".into()), (Cell::new(2, 4), "L1".into())], &[ann()]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].values["name::1::"], "Ann Driver");
+        assert_eq!(cell_value(&columns, &rows, Cell::new(2, 4)), "L1");
+        assert_eq!(cell_value(&columns, &rows, Cell::new(9, 9)), "");
+    }
+
+    #[test]
+    fn fill_down_sort_and_row_operations() {
+        let columns = columns_for_script(&bol_script());
+        let mut rows = vec![create_row(&columns), create_row(&columns), create_row(&columns)];
+        set_cells(&columns, &mut rows, &[(Cell::new(0, 4), "B".into()), (Cell::new(2, 4), "a".into())], &[]);
+        fill_down_range(&columns, &mut rows, Range::new(Cell::new(0, 4), Cell::new(1, 4)), &[]);
+        assert_eq!(cell_value(&columns, &rows, Cell::new(1, 4)), "B");
+
+        fill_range(&columns, &mut rows, Range::single(Cell::new(1, 4)), "", &[]);
+        sort_rows(&mut rows, "reference::office::", false);
+        let refs: Vec<String> = (0..3).map(|r| cell_value(&columns, &rows, Cell::new(r, 4))).collect();
+        assert_eq!(refs, ["a", "B", ""]);
+        sort_rows(&mut rows, "reference::office::", true);
+        let refs: Vec<String> = (0..3).map(|r| cell_value(&columns, &rows, Cell::new(r, 4))).collect();
+        assert_eq!(refs, ["B", "a", ""]);
+
+        duplicate_rows(&mut rows, 0, 0);
+        assert_eq!(rows.len(), 4);
+        assert_ne!(rows[0].id, rows[1].id);
+        assert_eq!(cell_value(&columns, &rows, Cell::new(1, 4)), "B");
+        insert_rows(&columns, &mut rows, 1, 2);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(cell_value(&columns, &rows, Cell::new(1, 4)), "");
+        delete_rows(&columns, &mut rows, 0, 99);
+        assert_eq!(rows.len(), 1);
     }
 }

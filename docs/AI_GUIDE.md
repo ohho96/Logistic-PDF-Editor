@@ -48,7 +48,7 @@ New work should go into **`desktop/`** unless the human specifically wants the w
 | **driverIndex** | Who fills it: `0`, `1`, `2` (team loads) or `"office"`. The desktop UI shows drivers as 1–3; files store 0–2. | `Person` | |
 | **Linked boxes** | Boxes with the same kind + person + `ref` share one value ("Same value in every box") | `fields.rs` `group_slots` | `groupSlotsForInput` |
 | **Column name** | Desktop only: a custom label on a box, used as the Fill column title so it can match a TMS header | `fields.rs` `custom_label` | (labels are automatic) |
-| **Fill sheet** | Rows for one script, saved inside `Driver.ohho96`. Each row produces one stamped file. | `fill.rs`, `ui/fill.rs` | `lib/fill-rows.ts` |
+| **Fill sheet** | Rows for one script, saved inside `Driver.ohho96`. Each row produces one stamped file. Desktop shows it as a spreadsheet grid. | `fill.rs`, `grid.rs`, `ui/sheet.rs`, `ui/fill.rs` | `lib/fill-rows.ts` |
 | **Driver** | Name, phone, driver/truck/plate numbers, initials, signature image | `model.rs` `StoredDriver`, `drivers.rs` | `lib/local-driver-store.ts` |
 | **Script share pack** | `.script.ohho96`: a script plus its template, to send to another office | `share.rs` | `lib/script-share.ts` |
 
@@ -74,6 +74,7 @@ Drivers ────────────┘                    │
 | You want to… | Start here |
 | --- | --- |
 | Change Fill columns, paste, CSV/Excel import, header matching | `src/fill.rs` (`columns_for_script`, `header_index_map`, `apply_paste`) and `src/ui/fill.rs` (toolbar) |
+| Change how the Fill grid behaves (keys, selection, fill handle, menus) | `src/ui/sheet.rs` (UI) with the testable logic in `src/grid.rs` and `src/fill.rs` (`set_cells`, `fill_down_range`, `sort_rows`, …) |
 | Add or rename a field type | [Recipe C](#recipe-c-add-a-new-field-type-eg-chassis--seal--booking-) |
 | Recognize more driver spreadsheet headers | `src/drivers.rs` `HEADER_ALIASES` |
 | Change how values are drawn on the PDF | `src/pdf.rs` `stamp_pdf` |
