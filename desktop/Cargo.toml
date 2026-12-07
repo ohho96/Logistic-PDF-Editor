@@ -1,0 +1,28 @@
+[package]
+name = "logistic-pdf-editor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ab_glyph = "0.2.32"
+anyhow = "1.0.105"
+base64 = "0.23.1"
+calamine = { version = "0.40.0", features = ["dates"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+directories = "6.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "persistence", "x11", "wayland"] }
+egui_extras = { version = "0.38", features = ["image"], default-features = false }
+env_logger = "0.11.12"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+log = "0.4.35"
+open = "5.4.5"
+pdfium-render = "0.9.7"
+quick-xml = "0.37"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.29.3", features = ["v4"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
