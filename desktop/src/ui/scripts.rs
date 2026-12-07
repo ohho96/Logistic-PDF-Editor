@@ -9,7 +9,8 @@ use egui::{
 
 use super::{Data, Nav, PageTextures, Toasts, theme};
 use crate::fields::{
-    TOOLBAR_KINDS, custom_label, default_person_for, kind_label, person_option_label, slot_display_label, slot_person,
+    PARTY_PRESETS, TOOLBAR_KINDS, custom_label, default_person_for, kind_label, person_label, person_option_label,
+    slot_display_label, slot_person,
 };
 use crate::model::{Person, ScriptSlot, SlotKind, StoredScript, new_id};
 use crate::slots::{AlignOp, PASTE_STEP, Placement};
@@ -53,6 +54,10 @@ pub struct ScriptsState {
     page: usize,
     tool: SlotKind,
     person: Person,
+    /// New driver boxes skip the Drivers-list lookup.
+    type_on_fill: bool,
+    /// Text box for a custom party name in the "Filled by" pickers.
+    custom_party: String,
     repeat: bool,
     fixed: String,
     /// Selected box ids; the first one is the reference for Align.
@@ -83,6 +88,8 @@ impl Default for ScriptsState {
             page: 0,
             tool: SlotKind::Signature,
             person: Person::Driver(0),
+            type_on_fill: false,
+            custom_party: String::new(),
             repeat: true,
             fixed: String::new(),
             selected: Vec::new(),
@@ -486,16 +493,18 @@ fn single_box(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) 
             },
         );
         theme::section_label(ui, "Filled by");
-        let mut person = slot_person(&slot);
-        egui::ComboBox::from_id_salt("slot-person").selected_text(person_option_label(person)).width(210.0).show_ui(
-            ui,
-            |ui| {
-                for option in Person::ALL {
-                    ui.selectable_value(&mut person, option, person_option_label(option));
-                }
-            },
-        );
-        slot.driver_index = Some(person);
+        let person = slot_person(&slot);
+        let used = used_people(script);
+        if let Some(picked) = person_picker(ui, "slot-person", Some(&person), &used, &mut state.custom_party, 210.0) {
+            slot.driver_index = Some(picked);
+        }
+        let person = slot_person(&slot);
+        if person.is_driver() && slot.kind != SlotKind::DriverNumber {
+            ui.checkbox(&mut slot.type_on_fill, "Type on Fill").on_hover_text(
+                "Leave this box empty for the dispatcher to type, instead of filling it from the Drivers list.",
+            );
+        }
+        theme::muted(ui, filled_by_hint(&person, slot.type_on_fill));
 
         theme::section_label(ui, "Column name");
         let mut label = custom_label(&slot).unwrap_or_default();
@@ -563,6 +572,13 @@ fn single_box(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) 
         if state.changed_at.is_none() {
             state.push_undo(script.slots.clone());
         }
+        // Linked boxes share one Fill column, so they share "Type on Fill" too.
+        if slot.type_on_fill != before.type_on_fill {
+            let key = crate::fields::slot_group_key(&before);
+            for peer in script.slots.iter_mut().filter(|s| crate::fields::slot_group_key(s) == key) {
+                peer.type_on_fill = slot.type_on_fill;
+            }
+        }
         if let Some(target) = script.slots.iter_mut().find(|s| s.id == before.id) {
             *target = slot;
         }
@@ -573,6 +589,7 @@ fn single_box(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) 
 enum GroupChange {
     Kind(SlotKind),
     Person(Person),
+    TypeOnFill(bool),
 }
 
 fn many_boxes(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) {
@@ -605,14 +622,22 @@ fn many_boxes(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) 
         theme::section_label(ui, "Filled by");
         let persons: Vec<Person> = chosen.iter().map(slot_person).collect();
         let same_person = persons.windows(2).all(|w| w[0] == w[1]);
-        let person_text = if same_person { person_option_label(persons[0]).to_string() } else { "Mixed".into() };
-        egui::ComboBox::from_id_salt("many-person").selected_text(person_text).width(210.0).show_ui(ui, |ui| {
-            for option in Person::ALL {
-                if ui.selectable_label(same_person && persons[0] == option, person_option_label(option)).clicked() {
-                    change = Some(GroupChange::Person(option));
-                }
+        let used = used_people(script);
+        let current = same_person.then(|| &persons[0]);
+        if let Some(picked) = person_picker(ui, "many-person", current, &used, &mut state.custom_party, 210.0) {
+            change = Some(GroupChange::Person(picked));
+        }
+        if persons.iter().any(Person::is_driver) {
+            let all_typed = chosen.iter().filter(|s| slot_person(s).is_driver()).all(|s| s.type_on_fill);
+            let mut typed = all_typed;
+            if ui
+                .checkbox(&mut typed, "Type on Fill (driver boxes)")
+                .on_hover_text("Don't fill these from the Drivers list; type them on Fill.")
+                .changed()
+            {
+                change = Some(GroupChange::TypeOnFill(typed));
             }
-        });
+        }
 
         theme::section_label(ui, "Line up with the first selected box");
         ui.horizontal_wrapped(|ui| {
@@ -649,7 +674,8 @@ fn many_boxes(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) 
         for slot in script.slots.iter_mut().filter(|s| ids.contains(&s.id)) {
             match &change {
                 GroupChange::Kind(kind) => slot.kind = kind.clone(),
-                GroupChange::Person(person) => slot.driver_index = Some(*person),
+                GroupChange::Person(person) => slot.driver_index = Some(person.clone()),
+                GroupChange::TypeOnFill(on) => slot.type_on_fill = *on && slot_person(slot).is_driver(),
             }
         }
         state.touch();
@@ -830,14 +856,17 @@ fn editor(
         });
         ui.horizontal(|ui| {
             ui.label("For");
-            egui::ComboBox::from_id_salt("tool-person")
-                .selected_text(person_option_label(state.person))
-                .width(190.0)
-                .show_ui(ui, |ui| {
-                    for option in Person::ALL {
-                        ui.selectable_value(&mut state.person, option, person_option_label(option));
-                    }
-                });
+            let used = used_people(script);
+            let current = state.person.clone();
+            if let Some(picked) =
+                person_picker(ui, "tool-person", Some(&current), &used, &mut state.custom_party, 190.0)
+            {
+                state.person = picked;
+            }
+            if state.person.is_driver() && state.tool != SlotKind::DriverNumber {
+                ui.checkbox(&mut state.type_on_fill, "Type on Fill")
+                    .on_hover_text("New boxes are typed on Fill instead of filled from the Drivers list.");
+            }
             ui.checkbox(&mut state.repeat, "Same value in every box")
                 .on_hover_text("Linked boxes get one column on Fill.");
             ui.add(
@@ -1220,8 +1249,85 @@ fn editor(
     }
 }
 
+/// Everyone already filling a box in this script (so custom parties stay pickable).
+fn used_people(script: &StoredScript) -> Vec<Person> {
+    let mut people: Vec<Person> = script.slots.iter().map(slot_person).collect();
+    people.sort();
+    people.dedup();
+    people
+}
+
+fn filled_by_hint(person: &Person, type_on_fill: bool) -> &'static str {
+    match person {
+        Person::Driver(_) if type_on_fill => "Typed on Fill (not from the Drivers list).",
+        Person::Driver(_) => "Filled from the Drivers list when Driver # is entered on Fill.",
+        _ => "Typed on Fill.",
+    }
+}
+
+/// "Filled by" picker: drivers (from the Drivers list), the office, other
+/// parties typed on Fill, and a custom party name. `current: None` shows
+/// "Mixed". Returns the person picked this frame.
+fn person_picker(
+    ui: &mut Ui,
+    id: &str,
+    current: Option<&Person>,
+    used: &[Person],
+    custom: &mut String,
+    width: f32,
+) -> Option<Person> {
+    let text = current.map(person_label).unwrap_or_else(|| "Mixed".into());
+    let mut parties: Vec<Person> = PARTY_PRESETS.iter().map(|name| Person::party(name)).collect();
+    for person in used.iter().chain(current) {
+        if matches!(person, Person::Party(_)) && !parties.contains(person) {
+            parties.push(person.clone());
+        }
+    }
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(text)
+        .width(width)
+        .height(460.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            ui.set_min_width(240.0);
+            let mut entry = |ui: &mut Ui, person: Person| {
+                let label = person_option_label(&person);
+                if ui.selectable_label(current == Some(&person), label).clicked() {
+                    picked = Some(person);
+                }
+            };
+            ui.label(RichText::new("FROM THE DRIVERS LIST").small().weak());
+            for person in Person::drivers() {
+                entry(ui, person);
+            }
+            ui.separator();
+            ui.label(RichText::new("TYPED ON FILL").small().weak());
+            entry(ui, Person::Office);
+            for person in parties {
+                entry(ui, person);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                let edit = ui
+                    .add(egui::TextEdit::singleline(custom).hint_text("Other name, e.g. Lumper").desired_width(150.0));
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let valid = !custom.trim().is_empty();
+                if (ui.add_enabled(valid, egui::Button::new("Add")).clicked() || enter) && valid {
+                    picked = Some(Person::party(custom));
+                    custom.clear();
+                }
+            });
+            if picked.is_some() {
+                ui.close();
+            }
+        });
+    picked
+}
+
 fn add_slot(state: &mut ScriptsState, script: &mut StoredScript, page: u32, x: f64, y: f64, w: f64, h: f64) {
-    let mut slot = ScriptSlot::new(state.tool.clone(), page, x, y, w, h, state.person);
+    let mut slot = ScriptSlot::new(state.tool.clone(), page, x, y, w, h, state.person.clone());
+    slot.type_on_fill = state.type_on_fill && state.person.is_driver() && state.tool != SlotKind::DriverNumber;
     let fixed = state.fixed.trim();
     if !fixed.is_empty() {
         slot.prefill = Some(fixed.to_string());

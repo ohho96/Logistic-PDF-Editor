@@ -10,9 +10,13 @@ import {
   groupDisplayName,
   groupSlotsForFill,
   groupSlotsForInput,
+  groupTypesOnFill,
   placementLabel,
   scriptFieldLabel,
+  DRIVER_INDEXES,
+  type DriverIndex,
   type ScriptDriverPrefill,
+  type ScriptSlotPerson,
 } from "./script-fields";
 import type { ScriptFontId } from "./script-fonts";
 
@@ -20,7 +24,9 @@ export interface FillColumn {
   key: string;
   title: string;
   kind: ScriptSlotKind;
-  driverIndex: 0 | 1 | 2 | "office";
+  driverIndex: ScriptSlotPerson;
+  /** Typed on Fill even though it belongs to a driver: no Drivers-list lookup. */
+  typeOnFill?: boolean;
 }
 
 export interface BuiltFillDocument {
@@ -49,20 +55,21 @@ export function columnsForScript(script: SigningScript): FillColumn[] {
     title: groupDisplayName(group, groups),
     kind: group.kind,
     driverIndex: group.driverIndex,
+    typeOnFill: groupTypesOnFill(group),
   }));
   return withDriverNumberColumns(columns);
 }
 
-function columnBelongsToDriver(column: FillColumn, driverIndex: 0 | 1 | 2): boolean {
-  return column.driverIndex === driverIndex;
+/** Driver columns that take part in the Drivers-list lookup. */
+function columnBelongsToDriver(column: FillColumn, driverIndex: DriverIndex): boolean {
+  return column.driverIndex === driverIndex && column.typeOnFill !== true;
 }
 
 function withDriverNumberColumns(columns: FillColumn[]): FillColumn[] {
   const next = [...columns];
-  const indexes: Array<0 | 1 | 2> = [0, 1, 2];
-  for (const driverIndex of indexes) {
+  for (const driverIndex of DRIVER_INDEXES) {
     const hasLookup = next.some(
-      (column) => column.kind === "driverNumber" && columnBelongsToDriver(column, driverIndex),
+      (column) => column.kind === "driverNumber" && column.driverIndex === driverIndex,
     );
     const hasDriverFields = next.some(
       (column) =>
@@ -71,11 +78,7 @@ function withDriverNumberColumns(columns: FillColumn[]): FillColumn[] {
     if (hasLookup || !hasDriverFields) {
       continue;
     }
-    const insertAt = next.findIndex(
-      (column) =>
-        columnBelongsToDriver(column, driverIndex) &&
-        (column.driverIndex === driverIndex || DRIVER_LOOKUP_KINDS.includes(column.kind)),
-    );
+    const insertAt = next.findIndex((column) => column.driverIndex === driverIndex);
     const column: FillColumn = {
       key: `driverNumber::${driverIndex}::`,
       title: placementLabel("driverNumber", driverIndex),
@@ -202,7 +205,7 @@ export function driverMatchingNumber(
 function columnForDriver(
   columns: FillColumn[],
   kind: ScriptSlotKind,
-  driverIndex: 0 | 1 | 2,
+  driverIndex: DriverIndex,
 ): FillColumn | undefined {
   return columns.find((column) => column.kind === kind && columnBelongsToDriver(column, driverIndex));
 }
@@ -225,8 +228,7 @@ export function applyDriverPrefill(
   drivers: DriverRecord[],
 ): Record<string, string> {
   const next = { ...values };
-  const indexes: Array<0 | 1 | 2> = [0, 1, 2];
-  for (const driverIndex of indexes) {
+  for (const driverIndex of DRIVER_INDEXES) {
     const numberColumn = columnForDriver(columns, "driverNumber", driverIndex);
     const phoneColumn = columnForDriver(columns, "phone", driverIndex);
     const byNumber = numberColumn

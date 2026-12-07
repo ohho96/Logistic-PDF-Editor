@@ -369,11 +369,9 @@ fn sheet(ui: &mut Ui, state: &mut FillState, data: &mut Data, toasts: &mut Toast
         if let Some(message) = row_error(Some(script), &columns, values) {
             return Status { text: message, color: p.muted, ready: false };
         }
-        let matched: Vec<String> = (0..=2u8)
-            .filter_map(|i| {
-                let col = columns
-                    .iter()
-                    .find(|c| c.kind == SlotKind::DriverNumber && c.person == crate::model::Person::Driver(i))?;
+        let matched: Vec<String> = crate::model::Person::drivers()
+            .filter_map(|person| {
+                let col = columns.iter().find(|c| c.kind == SlotKind::DriverNumber && c.person == person)?;
                 crate::fill::driver_matching_number(&drivers, values.get(&col.key)?).map(|d| d.name.clone())
             })
             .collect();

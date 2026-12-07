@@ -1,13 +1,11 @@
+import { DRIVER_INDEXES, type DriverIndex } from "./script-fields";
+
 const STORAGE_KEY = "ohho96-last-driver-phones";
 
-export interface LastDriverPhones {
-  0: string;
-  1: string;
-  2: string;
-}
+export type LastDriverPhones = Record<DriverIndex, string>;
 
 function emptyPhones(): LastDriverPhones {
-  return { 0: "", 1: "", 2: "" };
+  return { 0: "", 1: "", 2: "", 3: "", 4: "" };
 }
 
 function asPhone(value: unknown): string {
@@ -25,11 +23,11 @@ export function loadLastDriverPhones(): LastDriverPhones {
       return emptyPhones();
     }
     const record = parsed as Record<string, unknown>;
-    return {
-      0: asPhone(record["0"] ?? record.driver0),
-      1: asPhone(record["1"] ?? record.driver1),
-      2: asPhone(record["2"] ?? record.driver2),
-    };
+    const phones = emptyPhones();
+    for (const index of DRIVER_INDEXES) {
+      phones[index] = asPhone(record[String(index)] ?? record[`driver${index}`]);
+    }
+    return phones;
   } catch {
     return emptyPhones();
   }

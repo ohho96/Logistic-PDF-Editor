@@ -43,9 +43,10 @@ New work should go into **`desktop/`** unless the human specifically wants the w
 | --- | --- | --- | --- |
 | **Template** | A blank form (PDF/JPG) in `doc/` | `workspace.rs`, `ui/templates.rs` | `lib/local-doc-store.ts` |
 | **Script** | A template plus the boxes ("slots") drawn on it | `model.rs` `StoredScript` | `SigningScript` |
-| **Slot** | One box: `kind`, `page`, `x/y/width/height` (PDF points, top-left origin), `label`, `driverIndex`, `ref`, `prefill` | `model.rs` `ScriptSlot` | `ScriptSlot` |
+| **Slot** | One box: `kind`, `page`, `x/y/width/height` (PDF points, top-left origin), `label`, `driverIndex`, `ref`, `prefill`, optional `typeOnFill` | `model.rs` `ScriptSlot` | `ScriptSlot` |
 | **Slot kind** | What goes in the box: `signature`, `initials`, `name`, `date`, `reference` (load/container #), `location`, `truckNumber`, `text`, … | `model.rs` `SlotKind` | `ScriptSlotKind` |
-| **driverIndex** | Who fills it: `0`, `1`, `2` (team loads) or `"office"`. The desktop UI shows drivers as 1–3; files store 0–2. | `Person` | |
+| **driverIndex** | Who fills it: driver `0`–`4` (looked up from the Drivers list by Driver # or phone), `"office"`, or `"party:<name>"` (Shipper, Consignee, Receiver, Dispatcher, Other 1–3, or any custom name; typed on Fill). The desktop UI shows drivers as 1–5; files store 0–4. Column keys use the same text: `name::4::`, `name::party:Shipper::`. | `model.rs` `Person` | `ScriptSlotPerson` |
+| **typeOnFill** | `true` on a driver box that is typed on Fill instead of filled from the Drivers list. Shared by linked boxes. Omitted when false. | `ScriptSlot.type_on_fill` | `ScriptSlot.typeOnFill` |
 | **Linked boxes** | Boxes with the same kind + person + `ref` share one value ("Same value in every box") | `fields.rs` `group_slots` | `groupSlotsForInput` |
 | **Column name** | Desktop only: a custom label on a box, used as the Fill column title so it can match a TMS header | `fields.rs` `custom_label` | (labels are automatic) |
 | **Fill sheet** | Rows for one script, saved inside `Driver.ohho96`. Each row produces one stamped file. Desktop shows it as a spreadsheet grid. | `fill.rs`, `grid.rs`, `ui/sheet.rs`, `ui/fill.rs` | `lib/fill-rows.ts` |

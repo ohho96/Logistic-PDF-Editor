@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{Person, ScriptSlot, SlotKind, StoredDriver, sanitize_file_name};
+use crate::model::{MAX_DRIVERS, Person, ScriptSlot, SlotKind, StoredDriver, sanitize_file_name};
 use crate::names::{sign_initials, sign_name_parts, split_driver_name};
 
 pub const DEFAULT_SIGN_FONT: &str = "dancing-script";
@@ -97,40 +97,52 @@ pub fn default_person_for(kind: &SlotKind) -> Person {
     if is_driver_owned(kind) { Person::Driver(0) } else { Person::Office }
 }
 
+/// Parties offered in the pickers; any other name can be typed as a custom party.
+pub const PARTY_PRESETS: [&str; 7] =
+    ["Shipper", "Consignee", "Receiver", "Dispatcher", "Other 1", "Other 2", "Other 3"];
+
 pub fn slot_person(slot: &ScriptSlot) -> Person {
-    match slot.driver_index {
-        Some(Person::Driver(index)) if index <= 2 => Person::Driver(index),
+    match &slot.driver_index {
+        Some(Person::Driver(index)) if *index < MAX_DRIVERS => Person::Driver(*index),
+        Some(Person::Party(name)) => Person::party(name),
         _ => Person::Office,
     }
 }
 
+/// Every person offered in the pickers, in order: drivers, office, preset parties.
+pub fn person_choices() -> Vec<Person> {
+    Person::drivers().chain([Person::Office]).chain(PARTY_PRESETS.iter().map(|name| Person::party(name))).collect()
+}
+
 /// Drivers are shown 1-based ("Driver 1") but stored 0-based, like the web app.
-pub fn person_label(person: Person) -> String {
+pub fn person_label(person: &Person) -> String {
     match person {
         Person::Office => "Office".into(),
         Person::Driver(index) => format!("Driver {}", index + 1),
+        Person::Party(name) => name.clone(),
     }
 }
 
-pub fn person_option_label(person: Person) -> String {
+pub fn person_option_label(person: &Person) -> String {
     match person {
         Person::Office => "Office (dispatcher / CSR)".into(),
-        Person::Driver(index) => format!("Driver {}", index + 1),
+        Person::Driver(index) => format!("Driver {} (from Drivers list)", index + 1),
+        Person::Party(name) => format!("{name} (type on Fill)"),
     }
 }
 
-pub fn placement_label(kind: &SlotKind, person: Person) -> String {
-    if *kind == SlotKind::DriverNumber && person != Person::Office {
+pub fn placement_label(kind: &SlotKind, person: &Person) -> String {
+    if *kind == SlotKind::DriverNumber && person.is_driver() {
         return format!("{} #", person_label(person));
     }
     format!("{} {}", person_label(person), kind_label(kind))
 }
 
 /// The label the web app generated ("Driver 0 Name"); still matched on paste.
-pub fn legacy_placement_label(kind: &SlotKind, person: Person) -> String {
+pub fn legacy_placement_label(kind: &SlotKind, person: &Person) -> String {
     match person {
-        Person::Office => format!("Office {}", kind_label(kind)),
         Person::Driver(index) => format!("Driver {index} {}", kind_label(kind)),
+        _ => placement_label(kind, person),
     }
 }
 
@@ -149,8 +161,8 @@ pub fn custom_label(slot: &ScriptSlot) -> Option<String> {
     let label = slot.label.as_deref()?.trim();
     let person = slot_person(slot);
     if label.is_empty()
-        || label == placement_label(&slot.kind, person)
-        || label == legacy_placement_label(&slot.kind, person)
+        || label == placement_label(&slot.kind, &person)
+        || label == legacy_placement_label(&slot.kind, &person)
     {
         return None;
     }
@@ -167,7 +179,7 @@ pub fn slot_display_label(slot: &ScriptSlot) -> String {
         return if value.is_empty() { "Pre-filled".into() } else { value };
     }
     let value = slot_prefill(slot);
-    let base = placement_label(&slot.kind, slot_person(slot));
+    let base = placement_label(&slot.kind, &slot_person(slot));
     if value.is_empty() { base } else { format!("{base}: {value}") }
 }
 
@@ -182,6 +194,11 @@ pub struct InputGroup {
     pub kind: SlotKind,
     pub person: Person,
     pub slots: Vec<ScriptSlot>,
+}
+
+/// Driver boxes in this group are typed on Fill, not filled from the Drivers list.
+pub fn group_types_on_fill(group: &InputGroup) -> bool {
+    group.slots.iter().any(|slot| slot.type_on_fill)
 }
 
 impl InputGroup {

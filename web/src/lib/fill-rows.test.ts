@@ -15,7 +15,7 @@ import {
 function slot(
   kind: ScriptSlot["kind"],
   id: string,
-  driverIndex?: 0 | 1 | 2 | "office",
+  driverIndex?: ScriptSlot["driverIndex"],
 ): ScriptSlot {
   return { id, kind, page: 1, x: 0, y: 0, width: 80, height: 24, driverIndex };
 }
@@ -311,5 +311,53 @@ describe("fill sheet", () => {
     );
     expect(parsed.fillScriptId).toBe("script-1");
     expect(parsed.fills[0]?.rows[0]?.values[referenceKey]).toBe("LOAD-9");
+  });
+});
+
+describe("five drivers, parties and Type on Fill", () => {
+  const typedPhone: ScriptSlot = { ...slot("phone", "p4", 4), typeOnFill: true };
+  const script: SigningScript = {
+    scriptId: "script-5",
+    name: "Team load",
+    initialDocumentId: "doc-1",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    createdBy: "test",
+    slots: [
+      slot("name", "n4", 4),
+      typedPhone,
+      slot("name", "sh", "party:Shipper"),
+      slot("phone", "lu", "party:Lumper"),
+    ],
+  };
+
+  it("builds the same column keys as the desktop app", () => {
+    const columns = columnsForScript(script);
+    expect(columns.map((column) => column.title)).toEqual([
+      "Driver 4 Driver #",
+      "Driver 4 Name",
+      "Driver 4 Phone",
+      "Shipper Name",
+      "Lumper Phone",
+    ]);
+    expect(columns.map((column) => column.key)).toEqual([
+      "driverNumber::4::",
+      "name::4::",
+      "phone::4::",
+      "name::party:Shipper::",
+      "phone::party:Lumper::",
+    ]);
+  });
+
+  it("never fills a Type on Fill box from the Drivers list", () => {
+    const columns = columnsForScript(script);
+    const values = {
+      ...createFillSheetRow(columns).values,
+      "driverNumber::4::": "44",
+      "phone::4::": "typed by hand",
+    };
+    const filled = applyDriverPrefill(columns, values, [driver("Ann Driver", "+15555550100", "7ABC123")]);
+    expect(filled["name::4::"]).toBe("Ann Driver");
+    expect(filled["phone::4::"]).toBe("typed by hand");
+    expect(filled["name::party:Shipper::"]).toBe("");
   });
 });

@@ -132,27 +132,65 @@ impl<'de> Deserialize<'de> for SlotKind {
     }
 }
 
-/// Who fills a box: driver 0–2 (team loads) or the office (dispatcher / CSR).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// How many drivers a load can have (stored 0–4, shown as Driver 1–5).
+pub const MAX_DRIVERS: u8 = 5;
+
+/// Who fills a box.
+/// - `Driver(0..=4)`: looked up from the Drivers list by Driver # (or phone).
+/// - `Office`: the dispatcher / CSR types it on Fill.
+/// - `Party(name)`: another party (Shipper, Consignee, a custom name…), typed on Fill.
+///
+/// Stored as `driverIndex`: a number for drivers, `"office"`, or `"party:<name>"`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Person {
     Driver(u8),
     Office,
+    Party(String),
 }
 
 impl Person {
-    pub const ALL: [Person; 4] = [Person::Driver(0), Person::Driver(1), Person::Driver(2), Person::Office];
+    pub fn drivers() -> impl Iterator<Item = Person> {
+        (0..MAX_DRIVERS).map(Person::Driver)
+    }
 
-    pub fn driver_index(self) -> Option<u8> {
+    /// A named party; the name is tidied so it is safe inside column keys.
+    pub fn party(name: &str) -> Person {
+        let name = name.replace("::", ":").split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() || name.eq_ignore_ascii_case("office") { Person::Office } else { Person::Party(name) }
+    }
+
+    pub fn driver_index(&self) -> Option<u8> {
         match self {
-            Person::Driver(index) => Some(index),
-            Person::Office => None,
+            Person::Driver(index) => Some(*index),
+            _ => None,
         }
     }
 
-    pub fn key_part(self) -> String {
+    pub fn is_driver(&self) -> bool {
+        matches!(self, Person::Driver(_))
+    }
+
+    /// The person part of a column key ("0", "office", "party:Shipper").
+    pub fn key_part(&self) -> String {
         match self {
             Person::Driver(index) => index.to_string(),
             Person::Office => "office".to_string(),
+            Person::Party(name) => format!("party:{name}"),
+        }
+    }
+
+    fn from_index(value: f64) -> Person {
+        if value.fract() == 0.0 && (0.0..f64::from(MAX_DRIVERS)).contains(&value) {
+            Person::Driver(value as u8)
+        } else {
+            Person::Office
+        }
+    }
+
+    fn from_text(value: &str) -> Person {
+        match value.trim().strip_prefix("party:") {
+            Some(name) => Person::party(name),
+            None => Person::Office,
         }
     }
 }
@@ -161,7 +199,7 @@ impl Serialize for Person {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Person::Driver(index) => serializer.serialize_u8(*index),
-            Person::Office => serializer.serialize_str("office"),
+            Person::Office | Person::Party(_) => serializer.serialize_str(&self.key_part()),
         }
     }
 }
@@ -172,23 +210,19 @@ impl<'de> Deserialize<'de> for Person {
         impl Visitor<'_> for PersonVisitor {
             type Value = Person;
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("0, 1, 2 or \"office\"")
+                f.write_str("0-4, \"office\" or \"party:<name>\"")
             }
             fn visit_u64<E: de::Error>(self, value: u64) -> Result<Person, E> {
-                Ok(if value <= 2 { Person::Driver(value as u8) } else { Person::Office })
+                Ok(Person::from_index(value as f64))
             }
             fn visit_i64<E: de::Error>(self, value: i64) -> Result<Person, E> {
-                Ok(if (0..=2).contains(&value) { Person::Driver(value as u8) } else { Person::Office })
+                Ok(Person::from_index(value as f64))
             }
             fn visit_f64<E: de::Error>(self, value: f64) -> Result<Person, E> {
-                if value == 0.0 || value == 1.0 || value == 2.0 {
-                    Ok(Person::Driver(value as u8))
-                } else {
-                    Ok(Person::Office)
-                }
+                Ok(Person::from_index(value))
             }
-            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Person, E> {
-                Ok(Person::Office)
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Person, E> {
+                Ok(Person::from_text(value))
             }
             fn visit_unit<E: de::Error>(self) -> Result<Person, E> {
                 Ok(Person::Office)
@@ -222,6 +256,9 @@ pub struct ScriptSlot {
     pub driver_index: Option<Person>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefill: Option<String>,
+    /// Driver box typed on Fill instead of filled from the Drivers list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub type_on_fill: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -240,6 +277,7 @@ impl ScriptSlot {
             reference: None,
             driver_index: Some(person),
             prefill: None,
+            type_on_fill: false,
             extra: Map::new(),
         }
     }
@@ -640,6 +678,31 @@ mod tests {
         assert_eq!(slot.driver_index, Some(Person::Driver(2)));
         assert_eq!(serde_json::to_value(Person::Driver(1)).unwrap(), 1);
         assert_eq!(serde_json::to_value(Person::Office).unwrap(), "office");
+    }
+
+    #[test]
+    fn person_handles_five_drivers_parties_and_type_on_fill() {
+        let parse = |value: &str| -> Option<Person> {
+            let raw = format!(
+                r#"{{"id":"a","kind":"name","page":1,"x":0,"y":0,"width":1,"height":1,"driverIndex":{value}}}"#
+            );
+            serde_json::from_str::<ScriptSlot>(&raw).unwrap().driver_index
+        };
+        assert_eq!(parse("4"), Some(Person::Driver(4)));
+        assert_eq!(parse("5"), Some(Person::Office));
+        assert_eq!(parse(r#""party:Shipper""#), Some(Person::Party("Shipper".into())));
+        assert_eq!(parse(r#""party:  Lumper   crew ""#), Some(Person::Party("Lumper crew".into())));
+        assert_eq!(parse(r#""party:""#), Some(Person::Office));
+        assert_eq!(parse(r#""somethingElse""#), Some(Person::Office));
+        assert_eq!(serde_json::to_value(Person::party("Consignee")).unwrap(), "party:Consignee");
+        assert_eq!(Person::party("a::b").key_part(), "party:a:b");
+
+        let mut slot = ScriptSlot::new(SlotKind::Name, 1, 0.0, 0.0, 1.0, 1.0, Person::Driver(3));
+        assert!(serde_json::to_value(&slot).unwrap().get("typeOnFill").is_none());
+        slot.type_on_fill = true;
+        let back = serde_json::to_value(&slot).unwrap();
+        assert_eq!(back["typeOnFill"], true);
+        assert_eq!(back["driverIndex"], 3);
     }
 
     #[test]

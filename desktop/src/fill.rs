@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::fields::{
     default_group_values, default_slot_value, expand_group_values, group_display_name, group_slots,
-    group_slots_for_fill, kind_label, placement_label, today,
+    group_slots_for_fill, group_types_on_fill, kind_label, placement_label, today,
 };
 use crate::grid::{Cell, Range, compare_values};
 use crate::model::{FillRow, FillSheet, Person, ScriptSlot, SlotKind, StoredDriver, StoredScript, new_id};
@@ -16,6 +16,8 @@ pub struct FillColumn {
     pub title: String,
     pub kind: SlotKind,
     pub person: Person,
+    /// Typed on Fill even though it belongs to a driver: no Drivers-list lookup.
+    pub type_on_fill: bool,
 }
 
 const DRIVER_LOOKUP_KINDS: [SlotKind; 10] = [
@@ -51,19 +53,22 @@ pub fn columns_for_script(script: &StoredScript) -> Vec<FillColumn> {
             key: group.key.clone(),
             title: group_display_name(group, &groups),
             kind: group.kind.clone(),
-            person: group.person,
+            person: group.person.clone(),
+            type_on_fill: group_types_on_fill(group),
         })
         .collect();
     with_driver_number_columns(columns)
 }
 
-/// Every driver with driver fields gets a "Driver #" column used for lookup.
+/// Every driver with driver fields gets a "Driver #" column used for lookup
+/// (unless all of that driver's fields are typed on Fill).
 fn with_driver_number_columns(mut columns: Vec<FillColumn>) -> Vec<FillColumn> {
-    for index in 0..=2u8 {
-        let person = Person::Driver(index);
+    for person in Person::drivers() {
+        let index = person.driver_index().unwrap_or(0);
         let has_lookup = columns.iter().any(|column| column.kind == SlotKind::DriverNumber && column.person == person);
-        let has_driver_fields =
-            columns.iter().any(|column| DRIVER_LOOKUP_KINDS.contains(&column.kind) && column.person == person);
+        let has_driver_fields = columns.iter().any(|column| {
+            DRIVER_LOOKUP_KINDS.contains(&column.kind) && column.person == person && !column.type_on_fill
+        });
         if has_lookup || !has_driver_fields {
             continue;
         }
@@ -72,9 +77,10 @@ fn with_driver_number_columns(mut columns: Vec<FillColumn>) -> Vec<FillColumn> {
             insert_at,
             FillColumn {
                 key: format!("driverNumber::{index}::"),
-                title: placement_label(&SlotKind::DriverNumber, person),
+                title: placement_label(&SlotKind::DriverNumber, &person),
                 kind: SlotKind::DriverNumber,
                 person,
+                type_on_fill: false,
             },
         );
     }
@@ -126,9 +132,11 @@ pub fn apply_driver_prefill(
     drivers: &[StoredDriver],
 ) -> BTreeMap<String, String> {
     let mut next = values.clone();
-    for index in 0..=2u8 {
-        let person = Person::Driver(index);
-        let column_for = |kind: SlotKind| columns.iter().find(|column| column.kind == kind && column.person == person);
+    for person in Person::drivers() {
+        // Boxes typed on Fill are neither looked up nor used to look up.
+        let column_for = |kind: SlotKind| {
+            columns.iter().find(|column| column.kind == kind && column.person == person && !column.type_on_fill)
+        };
         let by_number = column_for(SlotKind::DriverNumber).and_then(|column| {
             driver_matching_number(drivers, next.get(&column.key).map(String::as_str).unwrap_or(""))
         });
@@ -140,7 +148,7 @@ pub fn apply_driver_prefill(
             None
         };
         let Some(driver) = by_number.or(by_phone) else { continue };
-        for column in columns.iter().filter(|column| column.person == person) {
+        for column in columns.iter().filter(|column| column.person == person && !column.type_on_fill) {
             if column.kind == SlotKind::DriverNumber {
                 continue;
             }
@@ -251,7 +259,7 @@ fn header_matches_column(cell: &str, column: &FillColumn) -> bool {
         return false;
     }
     if label == normalize_header(&column.title)
-        || label == normalize_header(&crate::fields::legacy_placement_label(&column.kind, column.person))
+        || label == normalize_header(&crate::fields::legacy_placement_label(&column.kind, &column.person))
     {
         return true;
     }
@@ -573,5 +581,46 @@ mod tests {
         assert_eq!(cell_value(&columns, &rows, Cell::new(1, 4)), "");
         delete_rows(&columns, &mut rows, 0, 99);
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn fifth_driver_parties_and_type_on_fill_columns() {
+        let mut script = bol_script();
+        let mk = |id: &str, kind: SlotKind, person: Person| {
+            let mut slot = ScriptSlot::new(kind, 1, 0.0, 0.0, 80.0, 24.0, person);
+            slot.id = id.into();
+            slot
+        };
+        let mut typed_phone = mk("p4", SlotKind::Phone, Person::Driver(4));
+        typed_phone.type_on_fill = true;
+        script.slots = vec![
+            mk("n4", SlotKind::Name, Person::Driver(4)),
+            typed_phone,
+            mk("sh", SlotKind::Name, Person::party("Shipper")),
+            mk("lu", SlotKind::Phone, Person::party("Lumper")),
+        ];
+        let columns = columns_for_script(&script);
+        let titles: Vec<&str> = columns.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Driver 5 #", "Driver 5 Name", "Driver 5 Phone", "Shipper Name", "Lumper Phone"]);
+        assert_eq!(columns[3].key, "name::party:Shipper::");
+
+        let mut row = create_row(&columns).values;
+        row.insert("driverNumber::4::".into(), "44".into());
+        row.insert("phone::4::".into(), "typed by hand".into());
+        let filled = apply_driver_prefill(&columns, &row, &[ann()]);
+        assert_eq!(filled["name::4::"], "Ann Driver");
+        // Typed on Fill: the Drivers list never overwrites it.
+        assert_eq!(filled["phone::4::"], "typed by hand");
+        assert_eq!(filled["name::party:Shipper::"], "");
+    }
+
+    #[test]
+    fn driver_typed_entirely_on_fill_gets_no_lookup_column() {
+        let mut script = bol_script();
+        for slot in &mut script.slots {
+            slot.type_on_fill = crate::fields::slot_person(slot).is_driver();
+        }
+        let titles: Vec<String> = columns_for_script(&script).into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Driver 2 Name", "Driver 2 Phone", "Office Date", "Office Reference"]);
     }
 }

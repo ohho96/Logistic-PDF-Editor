@@ -39,7 +39,8 @@ The app checks GitHub Releases when it starts (turn this off in **Settings**). W
 - Live preview of the selected row; one-click **Generate all**, optionally merged into one PDF.
 - Rows that only have a Driver # get the driver's name, phone, truck, signature and initials filled in automatically.
 - Stamps correctly on rotated PDF pages. Phones print as `(555) 555-0100`.
-- Drivers are numbered from 1 on screen (Driver 1, 2, 3). Files still store 0–2 like the web app, and old "Driver 0 …" headers still paste.
+- Up to 5 drivers per load, numbered from 1 on screen (Driver 1–5) and filled from the Drivers list. Files store 0–4 like the web app, and old "Driver 0 …" headers still paste.
+- Other parties typed on Fill: Office, Shipper, Consignee, Receiver, Dispatcher, Other 1–3, or any name you add. A driver box can also be set to **Type on Fill** so it is never filled from the Drivers list.
 
 ## Build from source
 
@@ -50,7 +51,7 @@ cd desktop
 mkdir -p pdfium-lib && cp /path/to/libpdfium.* pdfium-lib/   # or pdfium.dll
 
 PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo run --release
-PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo test --lib       # 54 tests
+PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo test --lib       # 57 tests
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
