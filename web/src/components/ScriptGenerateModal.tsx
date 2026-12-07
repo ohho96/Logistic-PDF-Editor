@@ -16,6 +16,8 @@ import {
   scriptInputPlaceholder,
   scriptMaxDrivers,
   slotsForDriverCount,
+  DRIVER_INDEXES,
+  type DriverIndex,
 } from "../lib/script-fields";
 import {
   SCRIPT_FONTS,
@@ -117,7 +119,7 @@ export function ScriptGenerateModal({
     );
   }, [activeSlots, allGroups, docs, script.initialDocumentId, script.name, values]);
 
-  const fillFromDriver = (which: 0 | 1 | 2, phoneNumber: string): void => {
+  const fillFromDriver = (which: DriverIndex, phoneNumber: string): void => {
     setDriverPhones((current) => ({ ...current, [which]: phoneNumber }));
     if (!phoneNumber) {
       return;
@@ -140,8 +142,7 @@ export function ScriptGenerateModal({
       return;
     }
     const last = loadLastDriverPhones();
-    const indexes: Array<0 | 1 | 2> = [0, 1, 2];
-    for (const index of indexes) {
+    for (const index of DRIVER_INDEXES) {
       const phone = last[index];
       if (phone && drivers.some((item) => item.phoneNumber === phone)) {
         fillFromDriver(index, phone);

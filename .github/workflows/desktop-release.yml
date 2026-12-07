@@ -1,0 +1,177 @@
+# Builds the desktop app installers and publishes a GitHub Release.
+#
+# Release a new version:
+#   1. Bump `version` in desktop/Cargo.toml (e.g. 0.9.1) and merge to main.
+#   2. git tag desktop-v0.9.1 && git push origin desktop-v0.9.1
+#
+# In-app updates need two repository settings (one-time, see desktop/README.md):
+#   - Variable  LPE_UPDATER_PUBKEY               (public key, compiled into the app)
+#   - Secret    CARGO_PACKAGER_SIGN_PRIVATE_KEY  (+ optional ..._PASSWORD)
+# Without them the installers still build; the app just can't update itself.
+name: Desktop release
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  # Build (but don't publish) on PRs that touch the desktop app, so every
+  # platform is proven before a tag.
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop-release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PDFIUM_RELEASE: chromium%2F8193
+  CARGO_PACKAGER_VERSION: 0.11.8
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: windows-x86_64, target: x86_64-pc-windows-msvc,   pdfium: pdfium-win-x64,   formats: nsis,           update: nsis,     test: true }
+          - { os: macos-latest,   platform: macos-aarch64,  target: aarch64-apple-darwin,     pdfium: pdfium-mac-arm64, formats: "app,dmg",      update: app,      test: true }
+          # Intel Macs: cross-compiled on the Apple Silicon runner.
+          - { os: macos-latest,   platform: macos-x86_64,   target: x86_64-apple-darwin,      pdfium: pdfium-mac-x64,   formats: "app,dmg",      update: app,      test: false }
+          # Built on an older Ubuntu so the AppImage runs on older distros too.
+          - { os: ubuntu-22.04,   platform: linux-x86_64,   target: x86_64-unknown-linux-gnu, pdfium: pdfium-linux-x64, formats: "deb,appimage", update: appimage, test: true }
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          want="${GITHUB_REF_NAME#desktop-v}"
+          have=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "$want" = "$have" ] || { echo "Tag $want != Cargo.toml $have"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ matrix.platform }}
+
+      - name: Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libfuse2 libxkbcommon0 libgl1
+          # cargo-packager saves AppRun as 0744, which current appimagetool rejects.
+          # Pre-fetch its tools as 0755 (it only downloads what's missing).
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          curl -fsSL -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          curl -fsSL -o "$tools/linuxdeploy-x86_64.AppImage" https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o "$tools/linuxdeploy-plugin-appimage.AppImage" https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+          chmod 755 "$tools"/*
+
+      - name: PDFium library
+        run: |
+          mkdir -p pdfium-lib /tmp/pdfium
+          curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE}/${{ matrix.pdfium }}.tgz" | tar xz -C /tmp/pdfium
+          case "$RUNNER_OS" in
+            Windows) cp /tmp/pdfium/bin/pdfium.dll pdfium-lib/ ;;
+            macOS)   cp /tmp/pdfium/lib/libpdfium.dylib pdfium-lib/ ;;
+            Linux)   cp /tmp/pdfium/lib/libpdfium.so pdfium-lib/ ;;
+          esac
+          ls -la pdfium-lib
+
+      - name: Install cargo-packager
+        run: cargo packager --version 2>/dev/null || cargo install cargo-packager --locked --version "$CARGO_PACKAGER_VERSION"
+
+      - name: Test
+        if: matrix.test
+        run: PDFIUM_DYNAMIC_LIB_PATH="$PWD/pdfium-lib" cargo test --release --lib
+
+      - name: Package
+        env:
+          LPE_UPDATER_PUBKEY: ${{ vars.LPE_UPDATER_PUBKEY }}
+          SIGN_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          SIGN_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # Only sign when the key is configured (an empty key would fail).
+          if [ -n "$SIGN_KEY" ]; then
+            export CARGO_PACKAGER_SIGN_PRIVATE_KEY="$SIGN_KEY"
+            export CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD="$SIGN_PASSWORD"
+          fi
+          cargo build --release --target "${{ matrix.target }}"
+          cargo packager --release --target "${{ matrix.target }}" --formats "${{ matrix.formats }}"
+          ls -la dist
+
+      - name: Collect release files
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mkdir -p ../release
+          base="Logistic-PDF-Editor_${version}_${{ matrix.platform }}"
+          shopt -s nullglob
+          for f in dist/*; do
+            name=$(basename "$f")
+            # Only this version's files (the macOS .app bundle has no version in its name).
+            case "$name" in
+              *"_${version}_"*|*.app|*.app.tar.gz|*.app.tar.gz.sig) ;;
+              *) continue ;;
+            esac
+            case "$name" in
+              *.app) continue ;;                       # folder; the .app.tar.gz is the update bundle
+              *.app.tar.gz)     ext="app.tar.gz" ;;
+              *.app.tar.gz.sig) ext="app.tar.gz.sig" ;;
+              *.AppImage)       ext="AppImage" ;;
+              *.AppImage.sig)   ext="AppImage.sig" ;;
+              *-setup.exe|*.exe) ext="setup.exe" ;;
+              *.exe.sig)        ext="setup.exe.sig" ;;
+              *.dmg)            ext="dmg" ;;
+              *.dmg.sig)        continue ;;
+              *.deb)            ext="deb" ;;
+              *.deb.sig)        continue ;;
+              *) continue ;;
+            esac
+            cp "$f" "../release/${base}.${ext}"
+          done
+          echo "${{ matrix.update }}" > "../release/${base}.update-format"
+          ls -la ../release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Write latest.json for in-app updates
+        run: python3 desktop/scripts/make_latest_json.py release "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f release/*.update-format
+          version="${GITHUB_REF_NAME#desktop-v}"
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "Logistic PDF Editor ${version}" \
+            --notes-file desktop/RELEASE_NOTES.md \
+            --verify-tag

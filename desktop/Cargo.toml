@@ -1,0 +1,71 @@
+[package]
+name = "logistic-pdf-editor"
+version = "0.9.0"
+edition = "2024"
+description = "Fill the same logistics PDF/JPG forms (BOL, POD, rate con) for every load."
+license = "MIT"
+repository = "https://github.com/ohho96/Logistic-PDF-Editor"
+authors = ["SungHo Oh"]
+publish = false
+
+[dependencies]
+ab_glyph = "0.2.32"
+anyhow = "1.0.105"
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+base64 = "0.23.1"
+calamine = { version = "0.40.0", features = ["dates"] }
+cargo-packager-updater = "0.2.3"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+directories = "6.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "persistence", "x11", "wayland", "clipboard", "links", "accesskit"] }
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui_extras = { version = "0.38", features = ["image"], default-features = false }
+env_logger = "0.11.12"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+log = "0.4.35"
+open = "5.4.5"
+pdfium-render = "0.9.7"
+quick-xml = "0.37"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.29.3", features = ["v4"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 4
+
+# Installers: `cargo build --release && cargo packager --release` (see desktop/README.md).
+[package.metadata.packager]
+product-name = "Logistic PDF Editor"
+identifier = "com.ohho96.logistic-pdf-editor"
+description = "Fill the same logistics PDF/JPG forms for every load."
+long-description = "Mark fields on your own BOL, POD or rate confirmation once, then stamp a finished copy for every load and driver. Everything stays on your computer."
+category = "Productivity"
+publisher = "ohho96"
+homepage = "https://github.com/ohho96/Logistic-PDF-Editor"
+copyright = "Copyright (c) 2026 SungHo Oh"
+license-file = "../LICENSE"
+out-dir = "./dist"
+icons = ["assets/icons/icon-32.png", "assets/icons/icon-128.png", "assets/icons/icon-256.png", "assets/icons/icon-512.png"]
+# The release workflow puts the platform's PDFium library in pdfium-lib/.
+# It lands next to the app (Windows), in Contents/Resources (macOS) or in
+# /usr/lib/logistic-pdf-editor (Linux); pdf.rs looks in all of those.
+resources = ["pdfium-lib/*"]
+
+[package.metadata.packager.nsis]
+# Per-user install: no admin prompt, and in-app updates don't need one either.
+installer-mode = "currentUser"
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+
+[package.metadata.packager.deb]
+depends = ["libxkbcommon0", "libgl1"]
+section = "utils"

@@ -87,10 +87,16 @@ export interface ScriptSlot {
   label?: string;
   /** Internal group id when a field should not share a generate input. */
   ref?: string;
-  /** Driver 0–2, or office (dispatcher / CSR). Omitted means office. */
-  driverIndex?: 0 | 1 | 2 | "office";
+  /**
+   * Who fills the box: driver 0–4 (looked up from the Drivers list), "office"
+   * (dispatcher / CSR), or "party:<name>" (Shipper, Consignee, a custom name…),
+   * typed on Fill. Omitted means office.
+   */
+  driverIndex?: 0 | 1 | 2 | 3 | 4 | "office" | `party:${string}`;
   /** Value stamped from the script. Hidden from Fill when set. */
   prefill?: string;
+  /** Driver box typed on Fill instead of filled from the Drivers list. */
+  typeOnFill?: boolean;
 }
 
 export interface SigningScript {

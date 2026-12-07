@@ -10,6 +10,11 @@ import {
   groupSlotsForFill,
   groupSlotsForInput,
   initialsFromName,
+  parseScriptPerson,
+  partyPerson,
+  personLabel,
+  personOptionLabel,
+  placementLabel,
   scriptFieldLabel,
   scriptInputPlaceholder,
   slotDisplayLabel,
@@ -250,5 +255,24 @@ describe("script field groups", () => {
     expect(slotDisplayLabel(slots[0]!)).toBe("ACME LOGISTICS");
     const groups = groupSlotsForInput(slots);
     expect(defaultGroupValues(groups)[groups[0]!.key]).toBe("ACME LOGISTICS");
+  });
+});
+
+describe("people", () => {
+  it("parses drivers 0-4, office and parties like the desktop app", () => {
+    expect(parseScriptPerson(4)).toBe(4);
+    expect(parseScriptPerson("3")).toBe(3);
+    expect(parseScriptPerson(5)).toBe("office");
+    expect(parseScriptPerson("party:  Lumper   crew ")).toBe("party:Lumper crew");
+    expect(parseScriptPerson("party:")).toBe("office");
+    expect(parseScriptPerson("somethingElse")).toBe("office");
+    expect(partyPerson("a::b")).toBe("party:a:b");
+  });
+
+  it("labels parties by name", () => {
+    expect(personLabel("party:Shipper")).toBe("Shipper");
+    expect(placementLabel("name", "party:Consignee")).toBe("Consignee Name");
+    expect(personOptionLabel("party:Shipper")).toBe("Shipper (type on Fill)");
+    expect(personOptionLabel(4)).toBe("Driver 4 (from Drivers list)");
   });
 });

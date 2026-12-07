@@ -1,0 +1,37 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/desktop-*.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop-*.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: PDFium library
+        run: |
+          mkdir -p pdfium-lib /tmp/pdfium
+          curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8193/pdfium-linux-x64.tgz" | tar xz -C /tmp/pdfium
+          cp /tmp/pdfium/lib/libpdfium.so pdfium-lib/
+      - name: Format
+        run: cargo fmt --check
+      - name: Tests
+        run: PDFIUM_DYNAMIC_LIB_PATH="$PWD/pdfium-lib" cargo test --lib
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings

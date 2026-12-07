@@ -12,11 +12,8 @@ import {
 } from "../lib/pdf-coords";
 import {
   SCRIPT_FIELD_TOOLS,
-  SCRIPT_PEOPLE,
   defaultPersonForKind,
-  parseScriptPerson,
-  personOptionLabel,
-  personSelectValue,
+  isDriverPerson,
   placementLabel,
   scriptFieldLabel,
   slotDisplayLabel,
@@ -25,6 +22,7 @@ import {
   slotPrefill,
   type ScriptSlotPerson,
 } from "../lib/script-fields";
+import { PersonSelect } from "./PersonSelect";
 import { SignFillFrame, SignFillFrameLayer } from "./SignFillFrame";
 
 interface ScriptSlotEditorProps {
@@ -105,6 +103,7 @@ export function ScriptSlotEditor({
   const pageCount = isImage ? 1 : (pdf?.numPages ?? 1);
   const previewReady = isImage ? imageReady : pdf !== null;
   const selected = slots.find((slot) => slot.id === selectedId);
+  const usedPeople = slots.map((slot) => slotPerson(slot));
 
   useEffect(() => {
     let cancelled = false;
@@ -410,17 +409,12 @@ export function ScriptSlotEditor({
       <div className="flex shrink-0 flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 text-sm">
         <label>
           <span className="block text-xs font-medium text-gray-500">Person</span>
-          <select
-            value={personSelectValue(placePerson)}
-            onChange={(e) => setPlacePerson(parseScriptPerson(e.target.value))}
+          <PersonSelect
+            value={placePerson}
+            onChange={setPlacePerson}
+            usedPeople={usedPeople}
             className="mt-1 rounded border border-gray-300 px-2 py-1"
-          >
-            {SCRIPT_PEOPLE.map((person) => (
-              <option key={personSelectValue(person)} value={personSelectValue(person)}>
-                {personOptionLabel(person)}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <p className="pb-1 text-xs text-gray-500">
           Box label:{" "}
@@ -580,16 +574,17 @@ export function ScriptSlotEditor({
               <div className="mt-2 flex flex-wrap items-end gap-3">
                 <label>
                   <span className="block text-xs text-blue-800">Person</span>
-                  <select
-                    value={personSelectValue(slotPerson(selected))}
-                    onChange={(e) => {
-                      const person = parseScriptPerson(e.target.value);
+                  <PersonSelect
+                    value={slotPerson(selected)}
+                    usedPeople={usedPeople}
+                    onChange={(person) => {
                       const next = slotsRef.current.map((slot): ScriptSlot => {
                         if (slot.id !== selected.id) {
                           return slot;
                         }
+                        const { typeOnFill: _typed, ...rest } = slot;
                         return {
-                          ...slot,
+                          ...(isDriverPerson(person) ? slot : rest),
                           driverIndex: person,
                           label: placementLabel(slot.kind, person),
                         };
@@ -598,14 +593,33 @@ export function ScriptSlotEditor({
                       onSlotsChange(next);
                     }}
                     className="mt-1 rounded border border-blue-200 px-2 py-1"
-                  >
-                    {SCRIPT_PEOPLE.map((person) => (
-                      <option key={personSelectValue(person)} value={personSelectValue(person)}>
-                        {personOptionLabel(person)}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
+                {isDriverPerson(slotPerson(selected)) && selected.kind !== "driverNumber" && (
+                  <label
+                    className="flex items-center gap-2 pb-1"
+                    title="Leave this box for the dispatcher to type, instead of filling it from the Drivers list."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected.typeOnFill === true}
+                      onChange={(e) => {
+                        // Linked boxes share one Fill column, so they share this too.
+                        const key = slotGroupKey(selected);
+                        const next = slotsRef.current.map((slot): ScriptSlot => {
+                          if (slotGroupKey(slot) !== key) {
+                            return slot;
+                          }
+                          const { typeOnFill: _typed, ...rest } = slot;
+                          return e.target.checked ? { ...rest, typeOnFill: true } : rest;
+                        });
+                        slotsRef.current = next;
+                        onSlotsChange(next);
+                      }}
+                    />
+                    <span className="text-blue-900">Type on Fill</span>
+                  </label>
+                )}
                 <label>
                   <span className="block text-xs text-blue-800">Width</span>
                   <input

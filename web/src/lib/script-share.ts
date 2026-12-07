@@ -18,6 +18,7 @@ const SLOT_KINDS: ScriptSlotKind[] = [
   "prefill",
 ];
 import { dataUrlToBlob } from "./image-utils";
+import { parseScriptPerson } from "./script-fields";
 import { sanitizeFileName } from "./ohho-format";
 
 export const SCRIPT_SHARE_KIND = "script-share";
@@ -51,10 +52,10 @@ function isSlotKind(value: string): value is ScriptSlotKind {
 }
 
 function parseDriverIndex(value: unknown): ScriptSlot["driverIndex"] {
-  if (value === 0 || value === 1 || value === 2 || value === "office") {
-    return value;
+  if (value === undefined || value === null) {
+    return undefined;
   }
-  return undefined;
+  return parseScriptPerson(value);
 }
 
 function parseSlot(value: unknown): ScriptSlot | null {
@@ -97,6 +98,9 @@ function parseSlot(value: unknown): ScriptSlot | null {
   const driverIndex = parseDriverIndex(record.driverIndex);
   if (driverIndex !== undefined) {
     slot.driverIndex = driverIndex;
+  }
+  if (record.typeOnFill === true) {
+    slot.typeOnFill = true;
   }
   return slot;
 }

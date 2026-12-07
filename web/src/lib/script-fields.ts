@@ -156,37 +156,82 @@ export function isDriverOwnedKind(kind: ScriptSlotKind): boolean {
   return DRIVER_OWNED_KINDS.includes(kind);
 }
 
-export type ScriptSlotPerson = 0 | 1 | 2 | "office";
+/** Drivers on one load, looked up from the Drivers list (stored 0–4). */
+export type DriverIndex = 0 | 1 | 2 | 3 | 4;
+export const DRIVER_INDEXES: DriverIndex[] = [0, 1, 2, 3, 4];
 
-export const SCRIPT_PEOPLE: ScriptSlotPerson[] = [0, 1, 2, "office"];
+/** Another party typed on Fill: Shipper, Consignee, or any custom name. */
+export type PartyPerson = `party:${string}`;
+export type ScriptSlotPerson = DriverIndex | "office" | PartyPerson;
+
+/** Parties offered in the pickers; any other name can be added. */
+export const PARTY_PRESETS = [
+  "Shipper",
+  "Consignee",
+  "Receiver",
+  "Dispatcher",
+  "Other 1",
+  "Other 2",
+  "Other 3",
+] as const;
+
+export const SCRIPT_PEOPLE: ScriptSlotPerson[] = [
+  ...DRIVER_INDEXES,
+  "office",
+  ...PARTY_PRESETS.map((name) => partyPerson(name)),
+];
+
+export function isDriverPerson(person: ScriptSlotPerson): person is DriverIndex {
+  return typeof person === "number";
+}
+
+export function isPartyPerson(person: ScriptSlotPerson): person is PartyPerson {
+  return typeof person === "string" && person.startsWith("party:");
+}
+
+/** A named party; the name is tidied the same way the desktop app does. */
+export function partyPerson(name: string): ScriptSlotPerson {
+  const tidy = name.replaceAll("::", ":").split(/\s+/).filter(Boolean).join(" ");
+  if (!tidy || tidy.toLowerCase() === "office") {
+    return "office";
+  }
+  return `party:${tidy}`;
+}
+
+export function partyName(person: PartyPerson): string {
+  return person.slice("party:".length);
+}
 
 export function defaultPersonForKind(kind: ScriptSlotKind): ScriptSlotPerson {
   return isDriverOwnedKind(kind) ? 0 : "office";
 }
 
-export function slotPerson(slot: Pick<ScriptSlot, "driverIndex">): ScriptSlotPerson {
-  if (slot.driverIndex === 0 || slot.driverIndex === 1 || slot.driverIndex === 2) {
-    return slot.driverIndex;
+export function parseScriptPerson(raw: unknown): ScriptSlotPerson {
+  if (typeof raw === "number" && (DRIVER_INDEXES as number[]).includes(raw)) {
+    return raw as DriverIndex;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^[0-4]$/.test(trimmed)) {
+      return Number(trimmed) as DriverIndex;
+    }
+    if (trimmed.startsWith("party:")) {
+      return partyPerson(trimmed.slice("party:".length));
+    }
   }
   return "office";
 }
 
-export function parseScriptPerson(raw: string): ScriptSlotPerson {
-  if (raw === "0") {
-    return 0;
-  }
-  if (raw === "1") {
-    return 1;
-  }
-  if (raw === "2") {
-    return 2;
-  }
-  return "office";
+export function slotPerson(slot: Pick<ScriptSlot, "driverIndex">): ScriptSlotPerson {
+  return parseScriptPerson(slot.driverIndex);
 }
 
 export function personLabel(person: ScriptSlotPerson): string {
   if (person === "office") {
     return "Office";
+  }
+  if (isPartyPerson(person)) {
+    return partyName(person);
   }
   return `Driver ${person}`;
 }
@@ -195,7 +240,15 @@ export function personOptionLabel(person: ScriptSlotPerson): string {
   if (person === "office") {
     return "Office (dispatcher / CSR)";
   }
-  return personLabel(person);
+  if (isPartyPerson(person)) {
+    return `${partyName(person)} (type on Fill)`;
+  }
+  return `${personLabel(person)} (from Drivers list)`;
+}
+
+/** Driver boxes in this group are typed on Fill, not filled from the Drivers list. */
+export function groupTypesOnFill(group: Pick<ScriptInputGroup, "slots">): boolean {
+  return group.slots.some((slot) => slot.typeOnFill === true);
 }
 
 export function personSelectValue(person: ScriptSlotPerson): string {
@@ -267,6 +320,9 @@ export function placementLabel(
   if (person === "office") {
     return `Office ${kindLabel}`;
   }
+  if (isPartyPerson(person)) {
+    return `${partyName(person)} ${kindLabel}`;
+  }
   return `Driver ${person} ${kindLabel}`;
 }
 
@@ -274,15 +330,15 @@ export function slotGroupKey(slot: ScriptSlot): string {
   return `${slot.kind}::${slotPerson(slot)}::${slotReference(slot)}`;
 }
 
-export function scriptDriverIndexes(slots: ScriptSlot[]): Array<0 | 1 | 2> {
-  const used = new Set<0 | 1 | 2>();
+export function scriptDriverIndexes(slots: ScriptSlot[]): DriverIndex[] {
+  const used = new Set<DriverIndex>();
   for (const slot of slots) {
     const person = slotPerson(slot);
-    if (person !== "office") {
+    if (isDriverPerson(person)) {
       used.add(person);
     }
   }
-  return ([0, 1, 2] as const).filter((index) => used.has(index));
+  return DRIVER_INDEXES.filter((index) => used.has(index));
 }
 
 export function scriptMaxDrivers(slots: ScriptSlot[]): number {
@@ -293,7 +349,7 @@ export function slotsForDriverCount(slots: ScriptSlot[], driverCount: number): S
   const allowed = new Set(scriptDriverIndexes(slots).slice(0, driverCount));
   return slots.filter((slot) => {
     const person = slotPerson(slot);
-    return person === "office" || allowed.has(person);
+    return !isDriverPerson(person) || allowed.has(person);
   });
 }
 
@@ -435,12 +491,12 @@ export function defaultSlotValues(
 
 export function defaultGroupValues(
   groups: ScriptInputGroup[],
-  drivers: Partial<Record<0 | 1 | 2, ScriptDriverPrefill>> = {},
+  drivers: Partial<Record<DriverIndex, ScriptDriverPrefill>> = {},
 ): Record<string, string> {
   const values: Record<string, string> = {};
   for (const group of groups) {
     const person = group.driverIndex;
-    const driver = person === "office" ? undefined : drivers[person];
+    const driver = isDriverPerson(person) && !groupTypesOnFill(group) ? drivers[person] : undefined;
     values[group.key] = groupPrefill(group) || defaultSlotValue(group.kind, driver);
   }
   return values;
