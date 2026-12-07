@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 use crate::model::*;
 
@@ -110,12 +110,22 @@ impl Workspace {
     }
 
     /// Copies a PDF/JPG into `doc/` and records it in the catalog.
-    pub fn add_template(&self, catalog: &mut DocCatalog, name: &str, file_name: &str, bytes: &[u8]) -> Result<StoredDocument> {
+    pub fn add_template(
+        &self,
+        catalog: &mut DocCatalog,
+        name: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<StoredDocument> {
         let extension = extension_of(file_name);
         if !matches!(extension.as_str(), "pdf" | "jpg" | "jpeg") {
             bail!("Only PDF and JPG files can be saved as templates. Use Convert for Word, Excel or PNG.");
         }
-        let display = if name.trim().is_empty() { file_name.rsplit_once('.').map(|(b, _)| b).unwrap_or(file_name) } else { name.trim() };
+        let display = if name.trim().is_empty() {
+            file_name.rsplit_once('.').map(|(b, _)| b).unwrap_or(file_name)
+        } else {
+            name.trim()
+        };
         let id = new_id();
         let stored_name = format!("{id}_{}.{extension}", sanitize_file_name(display));
         write_atomic(&self.doc_dir().join(&stored_name), bytes)?;
@@ -230,12 +240,16 @@ impl Workspace {
                         if file_name.ends_with(".tmp") {
                             return None;
                         }
-                        Some(OutputFile { file_name, path: entry.path(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) })
+                        Some(OutputFile {
+                            file_name,
+                            path: entry.path(),
+                            modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                        })
                     })
                     .collect()
             })
             .unwrap_or_default();
-        files.sort_by(|a, b| b.modified.cmp(&a.modified));
+        files.sort_by_key(|file| std::cmp::Reverse(file.modified));
         files.truncate(limit);
         files
     }
@@ -263,7 +277,11 @@ mod tests {
         assert_eq!(ws.load_scripts()[0].slots.len(), 1);
 
         let mut drivers = ws.load_drivers();
-        drivers.drivers.push(StoredDriver { phone_number: "+15555550100".into(), name: "Ann".into(), ..Default::default() });
+        drivers.drivers.push(StoredDriver {
+            phone_number: "+15555550100".into(),
+            name: "Ann".into(),
+            ..Default::default()
+        });
         ws.save_drivers(&drivers).unwrap();
         assert_eq!(ws.load_drivers().drivers.len(), 1);
 
@@ -281,7 +299,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ws = Workspace::open(dir.path().join("ohho96")).unwrap();
         fs::write(ws.root.join("Driver.ohho96"), "{ truncated").unwrap();
-        fs::write(ws.root.join("Driver.ohho96.tmp"), r#"{"drivers":[{"phoneNumber":"+15555550100","name":"A"}]}"#).unwrap();
+        fs::write(ws.root.join("Driver.ohho96.tmp"), r#"{"drivers":[{"phoneNumber":"+15555550100","name":"A"}]}"#)
+            .unwrap();
         assert_eq!(ws.load_drivers().drivers.len(), 1);
     }
 

@@ -1,11 +1,11 @@
 //! `.script.ohho96` share packs: a script plus its template, in one file.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{sanitize_file_name, ScriptSlot, SCRIPT_SHARE_EXTENSION, SCRIPT_SHARE_KIND};
+use crate::model::{SCRIPT_SHARE_EXTENSION, SCRIPT_SHARE_KIND, ScriptSlot, sanitize_file_name};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +41,14 @@ pub fn decode_data_url(data_url: &str) -> Result<Vec<u8>> {
     }
 }
 
-pub fn build(name: &str, slots: &[ScriptSlot], template_name: &str, file_name: &str, content_type: &str, bytes: &[u8]) -> Result<String> {
+pub fn build(
+    name: &str,
+    slots: &[ScriptSlot],
+    template_name: &str,
+    file_name: &str,
+    content_type: &str,
+    bytes: &[u8],
+) -> Result<String> {
     if name.trim().is_empty() {
         bail!("Script name is required");
     }

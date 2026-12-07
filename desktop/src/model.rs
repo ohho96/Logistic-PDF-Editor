@@ -555,7 +555,9 @@ fn lenient_fill_sheets<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec
                             .and_then(Value::as_object)
                             .map(|map| {
                                 map.iter()
-                                    .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string())))
+                                    .filter_map(|(key, value)| {
+                                        value.as_str().map(|text| (key.clone(), text.to_string()))
+                                    })
                                     .collect()
                             })
                             .unwrap_or_default();
@@ -631,9 +633,10 @@ mod tests {
 
     #[test]
     fn person_parses_numbers_and_office() {
-        let slot: ScriptSlot =
-            serde_json::from_str(r#"{"id":"a","kind":"name","page":1,"x":0,"y":0,"width":1,"height":1,"driverIndex":2}"#)
-                .unwrap();
+        let slot: ScriptSlot = serde_json::from_str(
+            r#"{"id":"a","kind":"name","page":1,"x":0,"y":0,"width":1,"height":1,"driverIndex":2}"#,
+        )
+        .unwrap();
         assert_eq!(slot.driver_index, Some(Person::Driver(2)));
         assert_eq!(serde_json::to_value(Person::Driver(1)).unwrap(), 1);
         assert_eq!(serde_json::to_value(Person::Office).unwrap(), "office");

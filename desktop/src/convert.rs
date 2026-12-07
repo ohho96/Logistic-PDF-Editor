@@ -3,8 +3,8 @@
 use std::io::Read;
 use std::path::Path;
 
-use anyhow::{anyhow, bail, Context, Result};
-use calamine::{open_workbook_auto, Data, Reader};
+use anyhow::{Context, Result, anyhow, bail};
+use calamine::{Data, Reader, open_workbook_auto};
 use quick_xml::events::Event;
 
 use crate::fill::parse_spreadsheet_text;
@@ -65,13 +65,23 @@ fn data_to_string(cell: &Data) -> String {
         Data::Empty => String::new(),
         Data::String(text) => text.trim().to_string(),
         Data::Float(value) => {
-            if value.fract() == 0.0 && value.abs() < 1e15 { format!("{}", *value as i64) } else { value.to_string() }
+            if value.fract() == 0.0 && value.abs() < 1e15 {
+                format!("{}", *value as i64)
+            } else {
+                value.to_string()
+            }
         }
         Data::Int(value) => value.to_string(),
         Data::Bool(value) => value.to_string(),
         Data::DateTime(value) => value
             .as_datetime()
-            .map(|dt| if dt.time() == chrono::NaiveTime::MIN { dt.format("%m/%d/%Y").to_string() } else { dt.format("%m/%d/%Y %H:%M").to_string() })
+            .map(|dt| {
+                if dt.time() == chrono::NaiveTime::MIN {
+                    dt.format("%m/%d/%Y").to_string()
+                } else {
+                    dt.format("%m/%d/%Y %H:%M").to_string()
+                }
+            })
             .unwrap_or_else(|| value.to_string()),
         Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
         Data::Error(error) => format!("#{error:?}"),
@@ -154,7 +164,8 @@ fn push_table(blocks: &mut Vec<Block>, grid: &[Vec<String>]) {
 
 /// Text, headings and tables from a .docx (layout and images are not kept).
 pub fn docx_blocks(bytes: &[u8]) -> Result<Vec<Block>> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| anyhow!("That is not a valid .docx file"))?;
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| anyhow!("That is not a valid .docx file"))?;
     let mut xml = String::new();
     archive
         .by_name("word/document.xml")

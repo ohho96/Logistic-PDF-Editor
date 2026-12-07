@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use crate::fields::{
-    default_group_values, default_slot_value, expand_group_values, group_display_name, group_slots, group_slots_for_fill,
-    kind_label, placement_label, today,
+    default_group_values, default_slot_value, expand_group_values, group_display_name, group_slots,
+    group_slots_for_fill, kind_label, placement_label, today,
 };
-use crate::model::{new_id, FillRow, FillSheet, Person, ScriptSlot, SlotKind, StoredDriver, StoredScript};
+use crate::model::{FillRow, FillSheet, Person, ScriptSlot, SlotKind, StoredDriver, StoredScript, new_id};
 use crate::names::{driver_numbers_look_equal, phones_look_equal};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,11 +128,13 @@ pub fn apply_driver_prefill(
     for index in 0..=2u8 {
         let person = Person::Driver(index);
         let column_for = |kind: SlotKind| columns.iter().find(|column| column.kind == kind && column.person == person);
-        let by_number = column_for(SlotKind::DriverNumber)
-            .and_then(|column| driver_matching_number(drivers, next.get(&column.key).map(String::as_str).unwrap_or("")));
+        let by_number = column_for(SlotKind::DriverNumber).and_then(|column| {
+            driver_matching_number(drivers, next.get(&column.key).map(String::as_str).unwrap_or(""))
+        });
         let by_phone = if by_number.is_none() {
-            column_for(SlotKind::Phone)
-                .and_then(|column| driver_matching_phone(drivers, next.get(&column.key).map(String::as_str).unwrap_or("")))
+            column_for(SlotKind::Phone).and_then(|column| {
+                driver_matching_phone(drivers, next.get(&column.key).map(String::as_str).unwrap_or(""))
+            })
         } else {
             None
         };
@@ -247,7 +249,9 @@ fn header_matches_column(cell: &str, column: &FillColumn) -> bool {
     if label.is_empty() {
         return false;
     }
-    if label == normalize_header(&column.title) {
+    if label == normalize_header(&column.title)
+        || label == normalize_header(&crate::fields::legacy_placement_label(&column.kind, column.person))
+    {
         return true;
     }
     column.person == Person::Office && label == normalize_header(kind_label(&column.kind))
@@ -329,7 +333,11 @@ pub fn build_fill_values(slots: &[ScriptSlot], row_values: &BTreeMap<String, Str
     expand_group_values(&groups, &values)
 }
 
-pub fn row_error(script: Option<&StoredScript>, columns: &[FillColumn], values: &BTreeMap<String, String>) -> Option<String> {
+pub fn row_error(
+    script: Option<&StoredScript>,
+    columns: &[FillColumn],
+    values: &BTreeMap<String, String>,
+) -> Option<String> {
     let Some(script) = script else { return Some("Choose a script".into()) };
     if columns.is_empty() {
         return if script.slots.is_empty() { Some("Script has no fields".into()) } else { None };
@@ -387,13 +395,14 @@ mod tests {
     #[test]
     fn columns_add_driver_number_lookup() {
         let titles: Vec<String> = columns_for_script(&bol_script()).into_iter().map(|c| c.title).collect();
-        assert_eq!(titles, ["Driver 1 Driver #", "Driver 1 Name", "Driver 1 Phone", "Office Date", "Office Reference"]);
+        assert_eq!(titles, ["Driver 2 #", "Driver 2 Name", "Driver 2 Phone", "Office Date", "Office Reference"]);
     }
 
     #[test]
     fn paste_with_headers_maps_by_name_and_looks_up_driver() {
         let columns = columns_for_script(&bol_script());
         let rows = vec![create_row(&columns)];
+        // "Driver 1 Phone" is the web app's 0-based header for this column; still matches.
         let text = "Driver 1 Phone\tReference\n(555) 555-0100\tLOAD-9\n\tLOAD-10";
         let next = apply_paste(&columns, &rows, text, 0, 0, &[ann()]);
         assert_eq!(next.len(), 2);
@@ -422,7 +431,8 @@ mod tests {
     #[test]
     fn build_values_fill_defaults() {
         let script = bol_script();
-        let values = build_fill_values(&script.slots, &BTreeMap::from([("reference::office::".to_string(), "X1".to_string())]));
+        let values =
+            build_fill_values(&script.slots, &BTreeMap::from([("reference::office::".to_string(), "X1".to_string())]));
         assert_eq!(values["r"], "X1");
         assert_eq!(values["d"], today());
         assert_eq!(values["n0"], "");

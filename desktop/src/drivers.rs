@@ -2,12 +2,14 @@
 
 use std::path::Path;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
 use crate::fill::parse_spreadsheet_text;
-use crate::model::{new_id, now_iso, StoredAsset, StoredDriver, DRIVER_SHARE_KIND};
-use crate::names::{driver_numbers_look_equal, join_driver_name, normalize_phone_number, phones_look_equal, split_driver_name};
+use crate::model::{DRIVER_SHARE_KIND, StoredAsset, StoredDriver, new_id, now_iso};
+use crate::names::{
+    driver_numbers_look_equal, join_driver_name, normalize_phone_number, phones_look_equal, split_driver_name,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -158,10 +160,10 @@ type Mapping = Vec<(Field, usize)>;
 fn map_headers(header: &[String]) -> Option<Mapping> {
     let mut mapping: Mapping = Vec::new();
     for (index, cell) in header.iter().enumerate() {
-        if let Some(field) = field_for_header(cell) {
-            if !mapping.iter().any(|(existing, _)| *existing == field) {
-                mapping.push((field, index));
-            }
+        if let Some(field) = field_for_header(cell)
+            && !mapping.iter().any(|(existing, _)| *existing == field)
+        {
+            mapping.push((field, index));
         }
     }
     if mapping.is_empty() { None } else { Some(mapping) }
@@ -211,7 +213,8 @@ fn row_from_cells(cells: &[String], mapping: &Mapping) -> Result<ImportRow, Stri
 
 /// Reads a driver grid: header row (any known spelling) or positional columns.
 pub fn parse_import_grid(grid: &[Vec<String>]) -> Result<(Vec<ImportRow>, Vec<Skipped>)> {
-    let header_index = grid.iter().position(|row| !is_empty_row(row)).ok_or_else(|| anyhow!("That spreadsheet is empty"))?;
+    let header_index =
+        grid.iter().position(|row| !is_empty_row(row)).ok_or_else(|| anyhow!("That spreadsheet is empty"))?;
     let header = &grid[header_index];
     let named = map_headers(header);
     let mapping = named.clone().unwrap_or_else(|| {
@@ -283,7 +286,9 @@ fn prefer_text(current: &Option<String>, incoming: &Option<String>) -> Option<St
 }
 
 pub fn find_matching_driver(drivers: &[StoredDriver], incoming: &StoredDriver) -> Option<usize> {
-    if let Some(index) = drivers.iter().position(|driver| phones_look_equal(&driver.phone_number, &incoming.phone_number)) {
+    if let Some(index) =
+        drivers.iter().position(|driver| phones_look_equal(&driver.phone_number, &incoming.phone_number))
+    {
         return Some(index);
     }
     let number = incoming.driver_number.as_deref().unwrap_or("");
@@ -318,7 +323,9 @@ pub fn apply_incoming(current: &StoredDriver, incoming: &StoredDriver) -> Stored
         driver_number: prefer_text(&current.driver_number, &incoming.driver_number),
         first_name: prefer_text(&current.first_name, &incoming.first_name),
         last_name: prefer_text(&current.last_name, &incoming.last_name),
-        name: prefer_text(&current_name, &incoming_name).filter(|n| !n.is_empty()).unwrap_or_else(|| current.name.clone()),
+        name: prefer_text(&current_name, &incoming_name)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| current.name.clone()),
         truck_number: prefer_text(&current.truck_number, &incoming.truck_number),
         truck_plate: prefer_text(&current.truck_plate, &incoming.truck_plate),
         partner_number: prefer_text(&current.partner_number, &incoming.partner_number),
@@ -429,9 +436,7 @@ pub fn merge_shared(existing: &[StoredDriver], incoming: &[StoredDriver]) -> (Ve
 fn parse_shared_driver(value: &Value) -> Option<StoredDriver> {
     let mut driver: StoredDriver = serde_json::from_value(value.clone()).ok()?;
     driver.phone_number = normalize_phone_number(&driver.phone_number).ok()?;
-    driver.assets.retain(|asset| {
-        !asset.id.is_empty() && (asset.is_initials() || asset.is_signature())
-    });
+    driver.assets.retain(|asset| !asset.id.is_empty() && (asset.is_initials() || asset.is_signature()));
     if driver.user_id.is_empty() {
         driver.user_id = driver.phone_number.clone();
     }
@@ -470,7 +475,8 @@ pub fn drivers_to_csv(drivers: &[StoredDriver]) -> String {
     let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
     let mut lines = vec![header.to_string()];
     for driver in drivers {
-        let parts = crate::names::driver_name_parts(&driver.name, driver.first_name.as_deref(), driver.last_name.as_deref());
+        let parts =
+            crate::names::driver_name_parts(&driver.name, driver.first_name.as_deref(), driver.last_name.as_deref());
         let initials = driver.assets.iter().filter(|a| a.kind == "initials").count();
         let signatures = driver.assets.iter().filter(|a| a.kind == "signature").count();
         let cells = [
@@ -528,7 +534,8 @@ mod tests {
         let (again, summary) = merge_import_rows(&drivers, &rows);
         assert_eq!(again.len(), 1);
         assert_eq!(summary.unchanged, 1);
-        let (rows2, _) = parse_import_grid(&grid("phone,driver #,first,last,truck\n555-555-0100,44,Ann,Driver,77")).unwrap();
+        let (rows2, _) =
+            parse_import_grid(&grid("phone,driver #,first,last,truck\n555-555-0100,44,Ann,Driver,77")).unwrap();
         let (updated, summary) = merge_import_rows(&again, &rows2);
         assert_eq!(summary.updated, 1);
         assert_eq!(updated[0].truck_number.as_deref(), Some("77"));
@@ -546,7 +553,8 @@ mod tests {
 
     #[test]
     fn csv_export_quotes() {
-        let driver = StoredDriver { phone_number: "+15555550100".into(), name: "Ann \"A\" Driver".into(), ..Default::default() };
+        let driver =
+            StoredDriver { phone_number: "+15555550100".into(), name: "Ann \"A\" Driver".into(), ..Default::default() };
         let csv = drivers_to_csv(&[driver]);
         assert!(csv.lines().nth(1).unwrap().contains("\"Ann \"\"A\"\" Driver\""));
     }

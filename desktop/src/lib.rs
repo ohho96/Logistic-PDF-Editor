@@ -9,4 +9,6 @@ pub mod names;
 pub mod pdf;
 pub mod share;
 pub mod sign;
+pub mod ui;
+pub mod updater;
 pub mod workspace;

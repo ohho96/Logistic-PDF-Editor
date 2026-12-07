@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use image::{DynamicImage, GenericImageView, ImageFormat, Rgba, RgbaImage};
 use pdfium_render::prelude::*;
 
@@ -29,15 +29,15 @@ fn library_dirs() -> Vec<PathBuf> {
     if let Ok(custom) = std::env::var("PDFIUM_DYNAMIC_LIB_PATH") {
         dirs.push(PathBuf::from(custom));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            dirs.push(dir.to_path_buf());
-            // macOS .app bundle: Contents/MacOS/app -> Contents/Frameworks, Contents/Resources
-            dirs.push(dir.join("../Frameworks"));
-            dirs.push(dir.join("../Resources"));
-            // Linux packages: /usr/bin/app -> /usr/lib/<app>
-            dirs.push(dir.join("../lib/logistic-pdf-editor"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        dirs.push(dir.to_path_buf());
+        // macOS .app bundle: Contents/MacOS/app -> Contents/Frameworks, Contents/Resources
+        dirs.push(dir.join("../Frameworks"));
+        dirs.push(dir.join("../Resources"));
+        // Linux packages: /usr/bin/app -> /usr/lib/<app>
+        dirs.push(dir.join("../lib/logistic-pdf-editor"));
     }
     dirs.push(PathBuf::from("."));
     dirs
@@ -50,10 +50,10 @@ pub fn pdfium() -> Result<&'static Pdfium> {
         .get_or_init(|| {
             for dir in library_dirs() {
                 let path = Pdfium::pdfium_platform_library_name_at_path(&dir);
-                if path.exists() {
-                    if let Ok(bindings) = Pdfium::bind_to_library(&path) {
-                        return Ok(Pdfium::new(bindings));
-                    }
+                if path.exists()
+                    && let Ok(bindings) = Pdfium::bind_to_library(&path)
+                {
+                    return Ok(Pdfium::new(bindings));
                 }
             }
             Pdfium::bind_to_system_library()
@@ -111,7 +111,7 @@ impl PageGeometry {
     }
 
     /// Display point (origin top-left, y down) -> PDF user space.
-    fn to_user(&self, x: f32, y: f32) -> (f32, f32) {
+    fn to_user(self, x: f32, y: f32) -> (f32, f32) {
         let (cx, cy, w0, h0) = (self.crop_left, self.crop_bottom, self.raw_width, self.raw_height);
         match self.rotation {
             90 => (cx + y, cy + x),
@@ -131,10 +131,14 @@ pub fn page_count(bytes: &[u8]) -> Result<usize> {
 pub fn page_sizes(bytes: &[u8]) -> Result<Vec<(f32, f32)>> {
     let pdfium = pdfium()?;
     let document = load(pdfium, bytes)?;
-    Ok(document.pages().iter().map(|page| {
-        let geometry = PageGeometry::of(&page);
-        (geometry.width, geometry.height)
-    }).collect())
+    Ok(document
+        .pages()
+        .iter()
+        .map(|page| {
+            let geometry = PageGeometry::of(&page);
+            (geometry.width, geometry.height)
+        })
+        .collect())
 }
 
 /// Renders one page (0-based) at `target_width` pixels wide.
@@ -158,7 +162,8 @@ fn text_font() -> &'static FontVec {
 
 /// Width of `text` in points at `size` (Helvetica metrics).
 pub fn text_width(text: &str, size: f32) -> f32 {
-    let font = text_font().as_scaled(PxScale::from(size * text_font().height_unscaled() / text_font().units_per_em().unwrap_or(1000.0)));
+    let font = text_font()
+        .as_scaled(PxScale::from(size * text_font().height_unscaled() / text_font().units_per_em().unwrap_or(1000.0)));
     let mut width = 0.0;
     let mut previous = None;
     for ch in text.chars() {
@@ -183,13 +188,11 @@ pub fn fit_text_size(text: &str, box_w: f32, box_h: f32) -> f32 {
     size.max(6.0)
 }
 
-/// Helvetica in PDFium covers Latin-1; anything else is drawn as an image.
+/// Characters the standard Helvetica font can draw (WinAnsi encoding).
+/// Anything else (accents outside Latin-1, CJK, emoji…) is drawn as an image.
 fn helvetica_safe(text: &str) -> bool {
-    text.chars().all(|ch| (ch as u32) < 0x100 && !ch.is_control())
-}
-
-fn render_text_image(text: &str, width: u32, height: u32) -> Option<RgbaImage> {
-    sign::render(text, width, height, true, "arial")
+    const WIN_ANSI_EXTRAS: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+    text.chars().all(|ch| ((ch as u32) < 0x100 && !ch.is_control()) || WIN_ANSI_EXTRAS.contains(ch))
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +249,7 @@ pub fn stamp_pdf(template: &[u8], input: &StampInput) -> Result<Vec<u8>> {
             sign_image(slot, value, input.font_for(slot))
         } else if !helvetica_safe(value) {
             let (pw, ph) = sign::render_size(slot.width, slot.height);
-            render_text_image(value, pw, ph).map(DynamicImage::ImageRgba8)
+            render_plain_text(value, pw, ph).map(DynamicImage::ImageRgba8)
         } else {
             None
         };
@@ -254,7 +257,13 @@ pub fn stamp_pdf(template: &[u8], input: &StampInput) -> Result<Vec<u8>> {
         if let Some(image) = image {
             let mut object = page
                 .objects_mut()
-                .create_image_object(PdfPoints::ZERO, PdfPoints::ZERO, &image, Some(PdfPoints::new(w)), Some(PdfPoints::new(h)))
+                .create_image_object(
+                    PdfPoints::ZERO,
+                    PdfPoints::ZERO,
+                    &image,
+                    Some(PdfPoints::new(w)),
+                    Some(PdfPoints::new(h)),
+                )
                 .map_err(|e| anyhow!("Could not add a signature ({e:?})"))?;
             place_object(&mut object, &geometry, x, y + h)?;
             continue;
@@ -303,7 +312,7 @@ pub fn stamp_image(template: &[u8], input: &StampInput) -> Result<Vec<u8>> {
 /// Left-aligned dark text, vertically centered (used on JPG templates).
 fn render_plain_text(text: &str, width: u32, height: u32) -> Option<RgbaImage> {
     let font = text_font();
-    let size = (height as f32 * 0.55).max(10.0);
+    let size = (height as f32 * 0.55).max(6.0);
     let scaled = font.as_scaled(PxScale::from(size));
     let mut image = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
     let mut caret = 4.0f32;
@@ -377,7 +386,10 @@ pub enum Block {
     Heading(String),
     Paragraph(String),
     /// A table row; the first row of a table is treated as its header.
-    Row { cells: Vec<String>, header: bool },
+    Row {
+        cells: Vec<String>,
+        header: bool,
+    },
     PageBreak,
 }
 
@@ -400,7 +412,17 @@ fn wrap(text: &str, size: f32, max_width: f32) -> Vec<String> {
 }
 
 fn latin1(text: &str) -> String {
-    text.chars().map(|ch| if (ch as u32) < 0x100 && !ch.is_control() { ch } else if ch == '\t' { ' ' } else { '?' }).collect()
+    text.chars()
+        .map(|ch| {
+            if (ch as u32) < 0x100 && !ch.is_control() {
+                ch
+            } else if ch == '\t' {
+                ' '
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 /// Lays out headings, paragraphs and table rows on Letter pages.
@@ -426,20 +448,42 @@ pub fn blocks_to_pdf(blocks: &[Block]) -> Result<Vec<u8>> {
             Block::PageBreak => lines.push(None),
             Block::Heading(text) => {
                 for line in wrap(&latin1(text), 14.0, content_w) {
-                    lines.push(Some(Line { text: line, x: MARGIN, size: 14.0, bold: true, advance: 20.0, rule: false }));
+                    lines.push(Some(Line {
+                        text: line,
+                        x: MARGIN,
+                        size: 14.0,
+                        bold: true,
+                        advance: 20.0,
+                        rule: false,
+                    }));
                 }
             }
             Block::Paragraph(text) => {
                 for line in wrap(&latin1(text), 10.5, content_w) {
-                    lines.push(Some(Line { text: line, x: MARGIN, size: 10.5, bold: false, advance: 14.0, rule: false }));
+                    lines.push(Some(Line {
+                        text: line,
+                        x: MARGIN,
+                        size: 10.5,
+                        bold: false,
+                        advance: 14.0,
+                        rule: false,
+                    }));
                 }
-                lines.push(Some(Line { text: String::new(), x: MARGIN, size: 10.5, bold: false, advance: 6.0, rule: false }));
+                lines.push(Some(Line {
+                    text: String::new(),
+                    x: MARGIN,
+                    size: 10.5,
+                    bold: false,
+                    advance: 6.0,
+                    rule: false,
+                }));
             }
             Block::Row { cells, header } => {
                 let count = cells.len().max(1) as f32;
                 let col_w = content_w / count;
                 let size = if count > 8.0 { 7.0 } else { 9.0 };
-                let mut row_lines: Vec<Vec<String>> = cells.iter().map(|cell| wrap(&latin1(cell), size, col_w - 6.0)).collect();
+                let mut row_lines: Vec<Vec<String>> =
+                    cells.iter().map(|cell| wrap(&latin1(cell), size, col_w - 6.0)).collect();
                 let height = row_lines.iter().map(Vec::len).max().unwrap_or(1).max(1);
                 for line_index in 0..height {
                     for (column, cell_lines) in row_lines.iter_mut().enumerate() {
@@ -558,11 +602,16 @@ pub(crate) mod tests {
             let (w, h) = page_sizes(&template).unwrap()[0];
             let mut slot = ScriptSlot::new(SlotKind::Signature, 1, 40.0, 40.0, 200.0, 50.0, Person::Driver(0));
             slot.id = "sig".into();
-            let mut text_slot = ScriptSlot::new(SlotKind::Reference, 1, w as f64 - 240.0, h as f64 - 80.0, 200.0, 30.0, Person::Office);
+            let mut text_slot =
+                ScriptSlot::new(SlotKind::Reference, 1, w as f64 - 240.0, h as f64 - 80.0, 200.0, 30.0, Person::Office);
             text_slot.id = "ref".into();
-            let values = BTreeMap::from([("sig".to_string(), "Ann Driver".to_string()), ("ref".to_string(), "MSCU1234567".to_string())]);
+            let values = BTreeMap::from([
+                ("sig".to_string(), "Ann Driver".to_string()),
+                ("ref".to_string(), "MSCU1234567".to_string()),
+            ]);
             let slots = vec![slot, text_slot];
-            let out = stamp_pdf(&template, &StampInput { slots: &slots, values: &values, fonts: &BTreeMap::new() }).unwrap();
+            let out =
+                stamp_pdf(&template, &StampInput { slots: &slots, values: &values, fonts: &BTreeMap::new() }).unwrap();
             let image = render_page(&out, 0, w as u32).unwrap();
             let px = image.width() as f32 / w;
 
@@ -584,7 +633,8 @@ pub(crate) mod tests {
             assert!(ink_center(&bottom_right).is_some(), "no reference text for {rotation:?}");
             // The rest of the page stays blank.
             let total = image.pixels().filter(|p| p.0[0] < 128).count();
-            let placed = top_left.pixels().filter(|p| p.0[0] < 128).count() + bottom_right.pixels().filter(|p| p.0[0] < 128).count();
+            let placed = top_left.pixels().filter(|p| p.0[0] < 128).count()
+                + bottom_right.pixels().filter(|p| p.0[0] < 128).count();
             assert_eq!(total, placed, "stray ink for {rotation:?}");
         }
     }
@@ -625,6 +675,12 @@ pub(crate) mod tests {
         let image = image::load_from_memory(&out).unwrap().to_rgba8();
         let center = ink_center(&image).unwrap();
         assert!(center.0 > 100.0 && center.0 < 400.0 && center.1 > 100.0 && center.1 < 140.0, "{center:?}");
+    }
+
+    #[test]
+    fn win_ansi_punctuation_is_vector_text() {
+        assert!(helvetica_safe("Ontario DC — Dock 4 “A” • 5’"));
+        assert!(!helvetica_safe("東京"));
     }
 
     #[test]

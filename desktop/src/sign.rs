@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use ab_glyph::{point, Font, FontVec, Glyph, PxScale, Rect, ScaleFont, VariableFont};
+use ab_glyph::{Font, FontVec, Glyph, PxScale, Rect, ScaleFont, VariableFont, point};
 use image::{Rgba, RgbaImage};
 
 pub static DANCING_SCRIPT: &[u8] = include_bytes!("../assets/fonts/DancingScript.ttf");

@@ -4,6 +4,10 @@ A browser app for filling **the same logistics paperwork every load**: rate conf
 
 Everything stays **on your computer**, in a folder you pick (`Documents/ohho96` by default). There is no backend, database, or file-sync service.
 
+## Download the desktop app (recommended)
+
+Windows, macOS (Apple Silicon and Intel) and Linux installers are on the **[Releases page](https://github.com/ohho96/Logistic-PDF-Editor/releases)**. The desktop app is written in Rust, works offline, updates itself, and uses the same `ohho96` folder as the web version. See [`desktop/README.md`](desktop/README.md).
+
 > **Using an AI assistant (ChatGPT, Gemini, Copilot, Claude, Cursor…) to adapt this for your company or TMS?**
 > Give it [`docs/AI_GUIDE.md`](docs/AI_GUIDE.md) first. It explains the code layout, the data model, and step-by-step recipes for connecting a TMS export.
 
@@ -26,7 +30,7 @@ Unlike Adobe Fill & Sign or Smallpdf, this is built for repeating the same form 
 ```
 Documents/ohho96/
 ├── doc/            your blank templates + doc.ohho96 (catalog)
-├── scripts/        field layouts (one JSON file per script)
+├── scripts/        field layouts (one <id>.ohho96 JSON file per script)
 ├── out/            a second copy of every stamped file
 └── Driver.ohho96   drivers, saved signatures/initials, and fill sheets (JSON)
 ```
@@ -35,7 +39,7 @@ Driver signatures are stored in plain files on that computer. Treat the folder l
 
 ---
 
-## Quick start (local, no login)
+## Web version: quick start (local, no login)
 
 You need **Node.js 20+**, **pnpm 9+**, and **Chrome or Edge** (the app uses the File System Access API, which Firefox and Safari don't support).
 
@@ -104,7 +108,8 @@ Set `VITE_DISABLE_AUTH=true` at build time if you want a hosted build with no lo
 ## Project layout
 
 ```
-web/                    React + Vite app (all the real logic)
+desktop/                Rust desktop app (egui + PDFium); installers via GitHub Releases
+web/                    React + Vite web app
   src/pages/            Fill, Scripts, Templates, Drivers, Convert, Login
   src/lib/              PDF stamping, field model, driver import, local storage
 packages/shared-types/  TypeScript types shared across the app

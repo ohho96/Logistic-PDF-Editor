@@ -8,68 +8,80 @@
 
 ## 1. What the app is, in one paragraph
 
-Dispatchers fill the **same forms over and over**: rate confirmation, BOL, POD, interchange, driver packet. Only the load number, container, date, and driver change. This app lets them mark the fields on their **existing** PDF/JPG form once (a **script**), then stamp a finished copy for each row of a spreadsheet-like **fill sheet**. It runs **entirely in the browser** and saves to a local folder through the File System Access API. **There is no backend.** The optional `infra/` folder only hosts the static site plus a Cognito login.
+Dispatchers fill the **same forms over and over**: rate confirmation, BOL, POD, interchange, driver packet. Only the load number, container, date, and driver change. This app lets them mark the fields on their **existing** PDF/JPG form once (a **script**), then stamp a finished copy for each row of a spreadsheet-like **fill sheet**. Everything is saved in a local folder (`Documents/ohho96`). **There is no backend.**
+
+### Two versions, one folder
+
+| | `desktop/` (recommended) | `web/` |
+| --- | --- | --- |
+| Tech | Rust, egui UI, PDFium for PDFs | React + Vite, pdf-lib / pdf.js |
+| Runs | Native app on Windows, macOS, Linux; installers from GitHub Releases; updates itself | Chrome/Edge (File System Access API); optional AWS hosting in `infra/` |
+| Data | Same `ohho96` folder and file formats; both read each other's files | |
+
+New work should go into **`desktop/`** unless the human specifically wants the web version.
 
 ## 2. Ground rules (read before changing anything)
 
 1. **Keep it local-first.** Don't add a server, database, or cloud storage unless the human explicitly asks. Driver signatures and phone numbers are personal data. They live in the user's folder and nowhere else.
-2. **Never put secrets in the frontend.** Everything in `web/` ships to the browser. A TMS API key in `web/src` or in a `VITE_*` variable is readable by anyone. If a live TMS API is required, see [Recipe E](#recipe-e-pulling-directly-from-a-tms-api-advanced).
-3. **Don't break saved files.** `Driver.ohho96`, `doc.ohho96`, `scripts/*.json`, and `*.script.ohho96` are versioned JSON on users' disks. Add **optional** fields only. If you must change a shape, bump the `version` and keep reading the old one (see `parseOhhoFile` in `web/src/lib/ohho-format.ts`).
-4. **Code style** (also in `.cursor/rules/`): strict TypeScript, **no `any`** (use `unknown` and narrow), functional React components, named exports, early returns, no swallowed errors.
-5. **Test pure logic.** Most logic lives in `web/src/lib/*.ts` with a `*.test.ts` next to it. Add or extend those tests when you change behavior.
+2. **No secrets in shipped code.** Anything compiled into the desktop app or bundled into `web/` can be extracted by users. A TMS API key never goes in the app. See [Recipe E](#recipe-e-pulling-directly-from-a-tms-api-advanced).
+3. **Don't break saved files.** `Driver.ohho96`, `doc.ohho96`, `scripts/<id>.ohho96`, and `*.script.ohho96` are versioned JSON on users' disks, read by **both** apps. Add **optional** fields only. The Rust structs keep unknown keys (`#[serde(flatten)] extra`), so don't remove that.
+4. **Desktop code style:** Rust 2024, no `unsafe`, no `unwrap()` on user data, errors shown to the user in plain words (toasts). Pure logic lives outside `src/ui/` and has unit tests next to it.
+5. **Web code style** (also in `.cursor/rules/`): strict TypeScript, **no `any`**, functional React components, named exports, early returns.
 6. **Verify before you say it's done:**
    ```bash
+   # desktop/ (needs libpdfium in desktop/pdfium-lib; see desktop/README.md)
+   PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo test --lib
+   cargo clippy --all-targets -- -D warnings && cargo fmt --check
+
+   # web/
    pnpm typecheck && pnpm lint && pnpm test
-   pnpm --filter @logistic-pdf/web test:e2e   # if you touched UI flows
    ```
 
 ## 3. Vocabulary
 
-| Term | Meaning | Where in code |
-| --- | --- | --- |
-| **Template** | A blank form (PDF/JPG) saved in `doc/` | `local-doc-store.ts`, `InitialDocumentsPage.tsx` |
-| **Script** | A template plus a list of field boxes ("slots") drawn on it | `SigningScript` in `packages/shared-types/src/api.ts` |
-| **Slot** | One box: `kind`, `page`, `x/y/width/height` (PDF points), optional `label`, `driverIndex`, `prefill` | `ScriptSlot` |
-| **Slot kind** | What goes in the box: `signature`, `initials`, `name`, `date`, `reference` (load/container #), `location`, `truckNumber`, `text`, … | `ScriptSlotKind` |
-| **driverIndex** | Which driver fills the box: `0`, `1`, `2` (team loads), or `"office"` (dispatcher/CSR fills it). Missing means office. | `ScriptSlot.driverIndex` |
-| **Fill sheet** | Spreadsheet of rows for one script. Each row produces one stamped file. | `OhhoFillSheet`, `FillSheetTable.tsx`, `fill-rows.ts` |
-| **Driver** | Name, phone, driver/truck/plate numbers, saved signature and initials images | `OhhoStoredDriver`, `local-driver-store.ts` |
-| **Script share pack** | A portable `.script.ohho96` file holding a script plus its template, so one office can send a ready form setup to another | `script-share.ts` |
+| Term | Meaning | Desktop (`desktop/src/`) | Web (`web/src/`) |
+| --- | --- | --- | --- |
+| **Template** | A blank form (PDF/JPG) in `doc/` | `workspace.rs`, `ui/templates.rs` | `lib/local-doc-store.ts` |
+| **Script** | A template plus the boxes ("slots") drawn on it | `model.rs` `StoredScript` | `SigningScript` |
+| **Slot** | One box: `kind`, `page`, `x/y/width/height` (PDF points, top-left origin), `label`, `driverIndex`, `ref`, `prefill` | `model.rs` `ScriptSlot` | `ScriptSlot` |
+| **Slot kind** | What goes in the box: `signature`, `initials`, `name`, `date`, `reference` (load/container #), `location`, `truckNumber`, `text`, … | `model.rs` `SlotKind` | `ScriptSlotKind` |
+| **driverIndex** | Who fills it: `0`, `1`, `2` (team loads) or `"office"`. The desktop UI shows drivers as 1–3; files store 0–2. | `Person` | |
+| **Linked boxes** | Boxes with the same kind + person + `ref` share one value ("Same value in every box") | `fields.rs` `group_slots` | `groupSlotsForInput` |
+| **Column name** | Desktop only: a custom label on a box, used as the Fill column title so it can match a TMS header | `fields.rs` `custom_label` | (labels are automatic) |
+| **Fill sheet** | Rows for one script, saved inside `Driver.ohho96`. Each row produces one stamped file. | `fill.rs`, `ui/fill.rs` | `lib/fill-rows.ts` |
+| **Driver** | Name, phone, driver/truck/plate numbers, initials, signature image | `model.rs` `StoredDriver`, `drivers.rs` | `lib/local-driver-store.ts` |
+| **Script share pack** | `.script.ohho96`: a script plus its template, to send to another office | `share.rs` | `lib/script-share.ts` |
 
-## 4. How a stamped file is produced
+## 4. How a stamped file is produced (desktop)
 
 ```
-Template (PDF/JPG) ──┐
-Script slots ────────┼─► fill-rows.ts: buildFillDocument() ─► values per slot
-Fill-sheet row ──────┤      (driver columns are looked up from the Drivers list)
-Drivers list ────────┘
-                                   │
-                                   ▼
-             script-generate.ts: generateSignedDocument()
-               • PDF → pdf-lib draws text and signature PNGs at slot rects
-               • JPG → canvas draws onto the image
-               • signatures/initials: saved image, or typed text rendered
-                 in a cursive font (sign-renderer.ts, script-fonts.ts)
-                                   │
-                                   ▼
-             Browser download + a copy in out/ (local-output-store.ts)
+Template (PDF/JPG) ─┐
+Script slots ───────┼─► fill.rs: apply_driver_prefill()  (Driver # / phone → name, truck, signature…)
+Fill-sheet row ─────┤   fill.rs: build_fill_values()     (group values → per-slot values, dates, fixed values)
+Drivers ────────────┘                    │
+                                         ▼
+                 pdf.rs: stamp_pdf()  /  stamp_image()   (JPG templates)
+                   • text: Helvetica, sized to the box (max 18pt, min 6pt)
+                   • signature/initials: sign.rs renders cursive PNG, placed as an image
+                   • rotated pages handled by PageGeometry::to_user()
+                                         │
+                                         ▼
+                 workspace.rs: save_output() → out/<script>-<keywords>.pdf
 ```
 
-Slot coordinates are in **PDF points** (1/72 inch), origin **top-left** of the page as the user sees it. `pdf-coords.ts` converts between screen and PDF space.
-
-## 5. File map: where to change what
+## 5. File map: where to change what (desktop)
 
 | You want to… | Start here |
 | --- | --- |
-| Change which columns the Fill grid shows, or paste/header matching | `web/src/lib/fill-rows.ts` (`columnsForScript`, `headerIndexMap`, `applySpreadsheetPaste`) |
-| Add or rename a field type | See [Recipe C](#recipe-c-add-a-new-field-type-eg-chassis--seal--booking-) |
-| Change how driver spreadsheets are imported | `web/src/lib/driver-import.ts` (`HEADER_ALIASES`) |
-| Change how the PDF/JPG is drawn | `web/src/lib/script-generate.ts` |
-| Change the output file name | `generatedFileName` in `web/src/lib/script-fields.ts` |
-| Change the local folder name and file names | Constants at the top of `web/src/lib/ohho-format.ts` |
-| Word/Excel/image → PDF conversion | `web/src/lib/file-to-pdf.ts` |
-| Login (hosted mode only) | `cognito-config.ts`, `cognito-oidc.ts`, `AuthGate.tsx`, `infra/lib/static-site-stack.ts` |
-| Pages and routes | `web/src/main.tsx`, `web/src/pages/*` |
+| Change Fill columns, paste, CSV/Excel import, header matching | `src/fill.rs` (`columns_for_script`, `header_index_map`, `apply_paste`) and `src/ui/fill.rs` (toolbar) |
+| Add or rename a field type | [Recipe C](#recipe-c-add-a-new-field-type-eg-chassis--seal--booking-) |
+| Recognize more driver spreadsheet headers | `src/drivers.rs` `HEADER_ALIASES` |
+| Change how values are drawn on the PDF | `src/pdf.rs` `stamp_pdf` |
+| Change the output file name | `src/fields.rs` `generated_file_name` |
+| Folder and file names (`ohho96`, `Driver.ohho96`) | constants at the top of `src/model.rs` |
+| Word/Excel/image → PDF | `src/convert.rs`, `src/pdf.rs` `blocks_to_pdf` |
+| Colors, fonts, spacing | `src/ui/theme.rs` |
+| Update server / release process | `src/updater.rs`, `.github/workflows/desktop-release.yml` |
 
 ---
 
@@ -77,69 +89,74 @@ Slot coordinates are in **PDF points** (1/72 inch), origin **top-left** of the p
 
 Almost every TMS (McLeod, TMW, Aljex, Revenova, Rose Rocket, AscendTMS, PortPro, in-house systems) can **export loads to CSV or Excel**. That export is the cleanest bridge. Start with Recipe A, which needs **no code changes**.
 
-### Recipe A: Paste a TMS export straight into Fill (no code)
+### Recipe A: Match your TMS export by column name (no code, desktop app)
 
-The Fill grid already matches a pasted **header row** to its columns:
+The Fill sheet matches a **header row** to its columns by name, ignoring case and extra spaces:
 
-- A pasted header matches a column when it equals the column's title, ignoring case and extra spaces.
-- A column's title comes from the **slot label** the user typed in the Scripts editor. Without a label, it falls back to the kind name ("Reference", "Location", …).
-- For office columns, the plain kind name also matches. For example, a header "Date" fills the office Date column.
+- Each column's title is the box's **Column name** (Scripts → click a box → *Column name*). Without one, it's the automatic name such as "Office Reference" or "Driver 1 Name".
+- Office columns also match the plain field name: a header "Date" fills the office Date column.
+- Older web-app headers ("Driver 0 Name") still match.
 
-**So:** in the Scripts editor, give each box a label that matches the TMS export's column header exactly (`Container #`, `Booking #`, `Pickup Date`, `Consignee`). Then copy rows **including the header row** from the export and paste them into the Fill grid. Columns line up automatically, and extra TMS columns are ignored.
+**So:** in Scripts, give each box a Column name equal to the TMS export header (`Container #`, `Booking #`, `Pickup Date`, `Consignee`). Then on Fill, either **Import CSV/Excel…** the export file, or copy the rows **including the header row** and press **Ctrl+V** / **Paste rows**. Columns line up, and extra TMS columns are ignored. After **Import**, the notification lists which columns matched.
 
-Ask the human for one sample export, with fake values if needed, so you can tell them the exact labels to use.
+Ask the human for one sample export (fake values are fine) and give them the exact Column names to type.
 
-### Recipe B: Import a TMS export file into Fill (small code change)
+> The **web** app has no Column name field (its labels are automatic), so Recipe A there means renaming the export's headers to the automatic names, or doing Recipe B.
 
-Do this when pasting is clumsy, or the export's headers can't be changed.
+### Recipe B: Header aliases for exports you can't rename (small code change)
 
-1. Add a **header alias map** in `fill-rows.ts` next to `headerMatchesColumn`, modeled on `HEADER_ALIASES` in `driver-import.ts`. For example: `"cntr no" → reference`, `"ctr #" → reference`, `"del date" → date`. Match an alias only when exactly one column has that kind and `driverIndex`, so it never guesses between two.
-2. Add an "Import from file" button on `FillPage.tsx`. Read `.csv/.xlsx` with the `xlsx` package that `driver-import.ts` already uses. Turn it into tab-separated text and send it through `applySpreadsheetPaste`, so paste and import share one code path.
-3. Put the per-TMS mapping in **one small typed object** (for example `web/src/lib/tms-profiles.ts`) so a second TMS is a few lines, not a fork.
-4. Add tests in `fill-rows.test.ts` that use a fake export with that TMS's real header names.
+Do this when one TMS uses names like `CNTR NO` and you can't rename them per script.
+
+1. In `desktop/src/fill.rs`, add an alias table next to `header_matches_column`, modeled on `HEADER_ALIASES` in `drivers.rs`. For example: `"cntr no" → Reference`, `"del date" → Date`. Match an alias only when exactly one column has that kind and person, so it never guesses between two.
+2. Keep per-TMS aliases in **one small table** (e.g. a `tms_profiles.rs`) so a second TMS is a few lines, not a fork.
+3. Add tests in `fill.rs` using a fake export with that TMS's real headers.
 
 ### Recipe C: Add a new field type (e.g. chassis #, seal #, booking #)
 
-Often the generic **`text` ("Other")** kind with a good label is enough. That's Recipe A, with no code. Add a real kind only when it needs special behavior, such as a lookup from the driver record or special formatting.
+Often the generic **Other** (`text`) kind with a good Column name is enough. That's Recipe A, with no code. Add a real kind only when it needs special behavior, such as a driver lookup or formatting.
 
-To add `chassisNumber`, update **every** one of these places. `partnerNumber` is a good model to search for:
+Desktop, adding `ChassisNumber` (search for `PartnerNumber` as the model):
 
-1. `packages/shared-types/src/api.ts`: add it to the `ScriptSlotKind` union. If it's a driver attribute, also add it to `DriverRecord` and the request types.
-2. `web/src/lib/script-share.ts`: add it to `SLOT_KINDS`. Without this, shared packs silently drop the slot.
-3. `web/src/lib/script-fields.ts`: add it to `SCRIPT_FIELD_TOOLS` (button and colors), `SCRIPT_FIELD_LABELS`, and `KEYWORD_KIND_ORDER`. If it comes from the driver, also update `DRIVER_OWNED_KINDS`, `ScriptDriverPrefill`, and the value lookup next to the other `partnerNumber` branch.
-4. `web/src/lib/fill-rows.ts`: add it to `DRIVER_LOOKUP_KINDS` and `DRIVER_AUTOFILL_KINDS`, **only** if the value comes from the driver record.
-5. If it's a driver attribute: `ohho-format.ts` (`OhhoStoredDriver`, CSV export list), `driver-import.ts` (field union, header aliases, row mapping), and the driver form UI (`DriverFormModal.tsx`, `DriversTable.tsx`).
-6. Tests: extend `script-fields.test.ts`, `script-share.test.ts`, `fill-rows.test.ts`, and, for driver fields, `driver-import.test.ts`.
+1. `src/model.rs`: add the variant to `SlotKind`, `SlotKind::ALL` (bump the array length), and `as_str` (`"chassisNumber"`, the JSON spelling; keep camelCase to match the web app).
+2. `src/fields.rs`: `kind_label`, `TOOLBAR_KINDS` (to show a button), `KEYWORD_KIND_ORDER` (file names). If it comes from the driver: `is_driver_owned` and `default_slot_value`.
+3. `src/fill.rs`: `DRIVER_LOOKUP_KINDS` / `DRIVER_AUTOFILL_KINDS`, **only** if the value comes from the driver record.
+4. `src/ui/theme.rs`: `kind_color`.
+5. If it's a driver attribute: `StoredDriver` (optional field), `drivers.rs` (`Field`, `HEADER_ALIASES`, `row_from_cells`, `apply_incoming`, `drivers_look_equal`, `drivers_to_csv`), and the editor form in `ui/drivers.rs`.
+6. Tests in each module you touched.
 
-Run `pnpm typecheck`. Because the code uses exhaustive `Record<ScriptSlotKind, …>` types, the compiler will point at most places you missed.
+`cargo build` points at most places you missed, because the `match` statements on `SlotKind` are exhaustive. Copies of the desktop app that don't know the new kind keep it as `SlotKind::Unknown` when they save, so it isn't lost.
+
+For the web app, mirror the change in `packages/shared-types/src/api.ts`, `web/src/lib/script-share.ts` (`SLOT_KINDS`), `script-fields.ts`, and `fill-rows.ts`.
 
 ### Recipe D: Import the driver roster from the TMS
 
-Drivers → Import already accepts CSV/TSV/XLSX and guesses columns from many common header spellings (`HEADER_ALIASES` in `driver-import.ts`). If the TMS uses other names (`Drv Code`, `Tractor`, `Cell`), add them to that map in lowercase, plus a test in `driver-import.test.ts`. Imports **merge** with existing drivers (`driver-merge.ts`), so re-importing is safe.
+Drivers → **Import / export → Import Excel or CSV** guesses columns from common header spellings (`HEADER_ALIASES` in `desktop/src/drivers.rs`). If the TMS uses other names (`Drv Code`, `Tractor`, `Cell`), add them in lowercase with a test. Imports **merge** by phone or Driver #, so re-importing is safe.
 
 ### Recipe E: Pulling directly from a TMS API (advanced)
 
-Only do this if the human explicitly wants live data and accepts running a small server. The browser **cannot** safely hold TMS credentials, and most TMS APIs block browser calls with CORS anyway.
+Only if the human explicitly wants live data and accepts running a small server. The app must not hold TMS credentials (anyone can extract them from an installer).
 
-- Build a **tiny read-only proxy** (a Lambda behind API Gateway, a Cloudflare Worker, or a local Node script) that holds the API key server-side. Have it return only the fields the scripts need, in the same row shape as Recipe B.
-- In the app, fetch from that proxy and send the rows through the same `applySpreadsheetPaste` / import path. Keep the export-file path working as a fallback.
-- Never send driver signatures or the local folder's contents to the proxy.
+- Build a **tiny read-only proxy** (a Lambda, a Cloudflare Worker, or a small service on their network) that holds the API key and returns only the fields the scripts need, as CSV rows with headers.
+- In the app, fetch that CSV and send it through the same `apply_paste` path as Import. Keep file import working as a fallback.
+- Never send driver signatures or the folder's contents to the proxy.
 - Explain the cost and maintenance to the human before building it.
 
 ### Recipe F: Rebrand for another company
 
-- Folder and file names: constants at the top of `web/src/lib/ohho-format.ts` (`OHHO_APP_FOLDER_NAME = "ohho96"`, `Driver.ohho96`, etc.). **Changing them means existing users won't find their old folder.** Keep the old names readable (there is already a `drivers.ohho` legacy fallback to copy), or tell the human to rename the folder by hand.
-- Visible names: `AppShell.tsx`, `LoginPage.tsx`, `OhhoFolderSetup.tsx`, `web/public/manifest.webmanifest`, `infra/hub/index.html`.
-- Hosted deploy domain: `SITE_DOMAIN` and `HOSTED_ZONE_ID` env vars (see `README.md`).
+- Window title, app id and installer names: `desktop/src/main.rs` and `[package.metadata.packager]` in `desktop/Cargo.toml` (`product-name`, `identifier`, `publisher`).
+- Sidebar name and logo: `sidebar()` in `desktop/src/ui/mod.rs`; icons in `desktop/assets/`.
+- Folder and file names: constants in `desktop/src/model.rs`. **Changing them means existing users won't find their data.** Keep reading the old names, or tell the human to rename the folder.
+- Updates for a fork: set `LPE_UPDATE_ENDPOINT` to the fork's `latest.json` and use the fork's own signing key (see `desktop/README.md`).
 
 ---
 
 ## 7. Things that commonly go wrong
 
-- **Firefox and Safari** don't support the File System Access API. The app requires Chrome or Edge, so don't "fix" this by switching to IndexedDB unless asked.
-- **Scanned PDFs** are fine: stamping draws on top and doesn't need form fields. **Encrypted PDFs** may fail to load in `pdf-lib`. Suggest "print to PDF" first.
-- **Coordinates look shifted** on rotated pages or pages with a non-zero crop box. The stamping code doesn't handle page rotation yet. If a customer's form is rotated, fix it in `script-generate.ts` (and the preview in `pdf-coords.ts`) and add a test, rather than nudging slot numbers.
-- **The `xlsx` package** on npm (0.18.5) is old and has known advisories for malicious spreadsheets. It only reads files the user picks, but if you touch import code, consider moving to the SheetJS CDN build (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`) and re-running the import tests.
+- **"The PDF engine (PDFium) is missing."** The app loads `pdfium.dll` / `libpdfium.dylib` / `libpdfium.so` from next to the executable (or `PDFIUM_DYNAMIC_LIB_PATH`). Installers include it; source builds need it in `desktop/pdfium-lib/`.
+- **Encrypted PDFs** won't open. Ask the user to "print to PDF" and use that copy as the template.
+- **Non-Latin text** (accents outside Latin-1, CJK) is drawn as an image, because standard Helvetica can't encode it. It still prints fine.
+- **egui layout:** don't nest `egui::Panel::left/right` inside a page. Use `theme::column_rects` + `theme::in_rect` (fixed rectangles), or the canvas math drifts between frames.
+- **Web app:** Firefox and Safari don't support the File System Access API, and npm's `xlsx` 0.18.5 has known advisories (see `SECURITY.md`).
 
 ---
 
@@ -151,8 +168,8 @@ Copy this into your AI tool, fill in the brackets, and attach a sample TMS expor
 You are helping me adapt the open-source "Logistic PDF Editor" project
 (https://github.com/ohho96/Logistic-PDF-Editor) for my company.
 First read docs/AI_GUIDE.md in that repo and follow its ground rules:
-local-first, no secrets in the frontend, don't break saved file formats,
-strict TypeScript, add tests, and run typecheck/lint/test before saying done.
+local-first, no secrets in the app, don't break saved file formats,
+add tests, and run the checks before saying done. Prefer the desktop app.
 
 About us:
 - Company type: [drayage / FTL / LTL / warehouse / broker]
@@ -162,8 +179,8 @@ About us:
 - Attached: one sample TMS export (fake data) and one blank form.
 
 Please:
-1. Tell me whether Recipe A (no code, just labels + paste) is enough for us,
-   and list the exact slot labels I should type in the Scripts editor.
+1. Tell me whether Recipe A (no code: Column names + Import CSV/Excel) is enough,
+   and list the exact Column name to type for each box in Scripts.
 2. If not, propose the smallest change (Recipe B, C, or D) and show the plan
    before writing code.
 3. Keep every change small and tested, and explain how I verify it in the app.

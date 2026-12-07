@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{sanitize_file_name, Person, ScriptSlot, SlotKind, StoredDriver};
+use crate::model::{Person, ScriptSlot, SlotKind, StoredDriver, sanitize_file_name};
 use crate::names::{sign_initials, sign_name_parts, split_driver_name};
 
 pub const DEFAULT_SIGN_FONT: &str = "dancing-script";
@@ -104,22 +104,34 @@ pub fn slot_person(slot: &ScriptSlot) -> Person {
     }
 }
 
+/// Drivers are shown 1-based ("Driver 1") but stored 0-based, like the web app.
 pub fn person_label(person: Person) -> String {
     match person {
         Person::Office => "Office".into(),
-        Person::Driver(index) => format!("Driver {index}"),
+        Person::Driver(index) => format!("Driver {}", index + 1),
     }
 }
 
 pub fn person_option_label(person: Person) -> String {
     match person {
         Person::Office => "Office (dispatcher / CSR)".into(),
-        Person::Driver(index) => format!("Driver {index}"),
+        Person::Driver(index) => format!("Driver {}", index + 1),
     }
 }
 
 pub fn placement_label(kind: &SlotKind, person: Person) -> String {
+    if *kind == SlotKind::DriverNumber && person != Person::Office {
+        return format!("{} #", person_label(person));
+    }
     format!("{} {}", person_label(person), kind_label(kind))
+}
+
+/// The label the web app generated ("Driver 0 Name"); still matched on paste.
+pub fn legacy_placement_label(kind: &SlotKind, person: Person) -> String {
+    match person {
+        Person::Office => format!("Office {}", kind_label(kind)),
+        Person::Driver(index) => format!("Driver {index} {}", kind_label(kind)),
+    }
 }
 
 pub fn slot_reference(slot: &ScriptSlot) -> String {
@@ -135,7 +147,11 @@ pub fn slot_prefill(slot: &ScriptSlot) -> String {
 /// field, so that value doesn't count as custom.
 pub fn custom_label(slot: &ScriptSlot) -> Option<String> {
     let label = slot.label.as_deref()?.trim();
-    if label.is_empty() || label == placement_label(&slot.kind, slot_person(slot)) {
+    let person = slot_person(slot);
+    if label.is_empty()
+        || label == placement_label(&slot.kind, person)
+        || label == legacy_placement_label(&slot.kind, person)
+    {
         return None;
     }
     Some(label.to_string())
@@ -203,11 +219,9 @@ pub fn group_slots_for_fill(slots: &[ScriptSlot]) -> Vec<InputGroup> {
 }
 
 pub fn group_display_name(group: &InputGroup, groups: &[InputGroup]) -> String {
-    let base = group
-        .slots
-        .first()
-        .map(slot_display_label)
-        .unwrap_or_else(|| if group.reference.is_empty() { kind_label(&group.kind).to_string() } else { group.reference.clone() });
+    let base = group.slots.first().map(slot_display_label).unwrap_or_else(|| {
+        if group.reference.is_empty() { kind_label(&group.kind).to_string() } else { group.reference.clone() }
+    });
     let peers: Vec<&InputGroup> =
         groups.iter().filter(|item| item.kind == group.kind && item.person == group.person).collect();
     if peers.len() <= 1 || group.slots.first().and_then(custom_label).is_some() {
@@ -253,7 +267,7 @@ pub fn default_slot_value(kind: &SlotKind, driver: Option<&StoredDriver>) -> Str
             if stored.is_empty() { split_driver_name(&driver.name).1 } else { stored.to_string() }
         }
         SlotKind::Initials => sign_initials(&driver.name, first, last),
-        SlotKind::Phone => driver.phone_number.clone(),
+        SlotKind::Phone => crate::names::format_phone(&driver.phone_number),
         SlotKind::DriverNumber => driver.driver_number.clone().unwrap_or_default(),
         SlotKind::TruckNumber => driver.truck_number.clone().unwrap_or_default(),
         SlotKind::TruckPlate => driver.truck_plate.clone().unwrap_or_default(),
@@ -286,7 +300,12 @@ pub fn expand_group_values(groups: &[InputGroup], values: &BTreeMap<String, Stri
 }
 
 /// Output file name built from the most useful filled values.
-pub fn generated_file_name(script_name: &str, slots: &[ScriptSlot], values: &BTreeMap<String, String>, extension: &str) -> String {
+pub fn generated_file_name(
+    script_name: &str,
+    slots: &[ScriptSlot],
+    values: &BTreeMap<String, String>,
+    extension: &str,
+) -> String {
     let mut by_kind: Vec<(SlotKind, String)> = Vec::new();
     for slot in slots {
         let value = values.get(&slot.id).map(|value| value.trim()).unwrap_or("");
@@ -339,6 +358,9 @@ mod tests {
 
     #[test]
     fn auto_placement_label_is_not_custom() {
+        let mut legacy = slot("l", SlotKind::Name, Person::Driver(0));
+        legacy.label = Some("Driver 0 Name".into());
+        assert_eq!(custom_label(&legacy), None);
         let mut a = slot("a", SlotKind::Reference, Person::Office);
         a.label = Some("Office Reference".into());
         a.reference = Some("x".into());
@@ -363,7 +385,7 @@ mod tests {
         assert_eq!(groups.len(), 3);
         assert_eq!(groups[0].slots.len(), 2);
         assert_eq!(group_display_name(&groups[0], &groups), "Office Reference 1");
-        assert_eq!(group_display_name(&groups[2], &groups), "Driver 0 Name");
+        assert_eq!(group_display_name(&groups[2], &groups), "Driver 1 Name");
     }
 
     #[test]
@@ -406,15 +428,11 @@ mod tests {
             slot("ref", SlotKind::Reference, Person::Office),
             slot("date", SlotKind::Date, Person::Office),
         ];
-        let values: BTreeMap<String, String> = [
-            ("sig", "Ann Driver"),
-            ("loc", "Long Beach"),
-            ("ref", "MSCU 123"),
-            ("date", "01/02/2026"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        let values: BTreeMap<String, String> =
+            [("sig", "Ann Driver"), ("loc", "Long Beach"), ("ref", "MSCU 123"), ("date", "01/02/2026")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
         assert_eq!(generated_file_name("BOL", &slots, &values, "PDF"), "BOL-MSCU-123-Long-Beach.pdf");
         assert_eq!(generated_file_name("", &[], &BTreeMap::new(), ""), "file.pdf");
     }

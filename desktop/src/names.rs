@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn driver_number_equality() {
-        assert!(driver_numbers_look_equal("D-044", "44") == false);
+        assert!(!driver_numbers_look_equal("D-044", "44"));
         assert!(driver_numbers_look_equal("#44", "44"));
         assert!(driver_numbers_look_equal("abc", "ABC"));
         assert!(!driver_numbers_look_equal("", "44"));
