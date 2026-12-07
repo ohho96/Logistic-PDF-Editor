@@ -13,6 +13,10 @@ name: Desktop release
 on:
   push:
     tags: ["desktop-v*"]
+  # Build (but don't publish) on PRs that touch the desktop app, so every
+  # platform is proven before a tag.
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop-release.yml"]
   workflow_dispatch:
 
 permissions:
