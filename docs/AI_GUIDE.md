@@ -74,6 +74,7 @@ Drivers ────────────┘                    │
 | You want to… | Start here |
 | --- | --- |
 | Change Fill columns, paste, CSV/Excel import, header matching | `src/fill.rs` (`columns_for_script`, `header_index_map`, `apply_paste`) and `src/ui/fill.rs` (toolbar) |
+| Change the Scripts editor (selection, copy/paste, align, shortcuts) | `src/ui/scripts.rs` (UI) with the testable logic in `src/slots.rs` |
 | Change how the Fill grid behaves (keys, selection, fill handle, menus) | `src/ui/sheet.rs` (UI) with the testable logic in `src/grid.rs` and `src/fill.rs` (`set_cells`, `fill_down_range`, `sort_rows`, …) |
 | Add or rename a field type | [Recipe C](#recipe-c-add-a-new-field-type-eg-chassis--seal--booking-) |
 | Recognize more driver spreadsheet headers | `src/drivers.rs` `HEADER_ALIASES` |

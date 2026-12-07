@@ -12,6 +12,7 @@ use crate::fields::{
     TOOLBAR_KINDS, custom_label, default_person_for, kind_label, person_option_label, slot_display_label, slot_person,
 };
 use crate::model::{Person, ScriptSlot, SlotKind, StoredScript, new_id};
+use crate::slots::{AlignOp, PASTE_STEP, Placement};
 
 #[derive(Clone, Copy)]
 enum Handle {
@@ -22,9 +23,23 @@ enum Handle {
 }
 
 enum Drag {
-    Create { start: Pos2 },
-    Move { id: String, grab: Vec2 },
-    Resize { id: String, anchor: Pos2 },
+    Create {
+        start: Pos2,
+    },
+    /// `origin` holds the selected boxes as they were when the drag began.
+    Move {
+        start: Pos2,
+        origin: Vec<ScriptSlot>,
+    },
+    Resize {
+        id: String,
+        anchor: Pos2,
+    },
+    /// Shift+drag on empty page: select every box the rectangle touches.
+    Marquee {
+        start: Pos2,
+        base: Vec<String>,
+    },
 }
 
 struct NewScript {
@@ -40,7 +55,8 @@ pub struct ScriptsState {
     person: Person,
     repeat: bool,
     fixed: String,
-    selected: Option<String>,
+    /// Selected box ids; the first one is the reference for Align.
+    selected: Vec<String>,
     drag: Option<Drag>,
     zoom: f32,
     new_script: Option<NewScript>,
@@ -48,7 +64,15 @@ pub struct ScriptsState {
     renaming: Option<String>,
     changed_at: Option<Instant>,
     undo: Vec<Vec<ScriptSlot>>,
+    redo: Vec<Vec<ScriptSlot>>,
     saved_flash: Option<Instant>,
+    /// Copied boxes, kept here too in case the system clipboard is unavailable.
+    clipboard: Vec<ScriptSlot>,
+    /// Pastes in place since the last copy, so each lands a step further.
+    paste_count: usize,
+    /// Where the page was right-clicked (points), for "Paste here".
+    menu_at: Option<(f64, f64)>,
+    page_size: (f64, f64),
 }
 
 impl Default for ScriptsState {
@@ -61,7 +85,7 @@ impl Default for ScriptsState {
             person: Person::Driver(0),
             repeat: true,
             fixed: String::new(),
-            selected: None,
+            selected: Vec::new(),
             drag: None,
             zoom: 1.0,
             new_script: None,
@@ -69,7 +93,12 @@ impl Default for ScriptsState {
             renaming: None,
             changed_at: None,
             undo: Vec::new(),
+            redo: Vec::new(),
             saved_flash: None,
+            clipboard: Vec::new(),
+            paste_count: 0,
+            menu_at: None,
+            page_size: (612.0, 792.0),
         }
     }
 }
@@ -83,16 +112,37 @@ impl ScriptsState {
         self.current = Some(script_id.to_string());
         self.working = None;
         self.page = 0;
-        self.selected = None;
+        self.selected.clear();
         self.undo.clear();
+        self.redo.clear();
     }
 
-    fn snapshot(&mut self) {
-        if let Some(script) = &self.working {
-            self.undo.push(script.slots.clone());
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
+    /// Undo point while `working` is checked out for editing.
+    fn snapshot_slots(&mut self, script: &StoredScript) {
+        self.push_undo(script.slots.clone());
+    }
+
+    fn push_undo(&mut self, slots: Vec<ScriptSlot>) {
+        self.undo.push(slots);
+        if self.undo.len() > 100 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    fn is_selected(&self, id: &str) -> bool {
+        self.selected.iter().any(|s| s == id)
+    }
+
+    fn select_only(&mut self, id: String) {
+        self.selected = vec![id];
+    }
+
+    fn toggle(&mut self, id: String) {
+        if let Some(i) = self.selected.iter().position(|s| *s == id) {
+            self.selected.remove(i);
+        } else {
+            self.selected.push(id);
         }
     }
 
@@ -137,8 +187,9 @@ pub fn show(
     if state.working.as_ref().map(|w| &w.script_id) != state.current.as_ref() {
         state.flush(data, toasts);
         state.working = state.current.as_deref().and_then(|id| data.script(id)).cloned();
-        state.selected = None;
+        state.selected.clear();
         state.undo.clear();
+        state.redo.clear();
         state.page = 0;
     }
 
@@ -351,142 +402,320 @@ fn export_share(script: &StoredScript, data: &mut Data, toasts: &mut Toasts) {
 
 fn inspector(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) {
     let p = theme::palette(ui);
-    {
-        {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let selected = state.selected.clone().and_then(|id| script.slots.iter().position(|s| s.id == id));
-                let Some(index) = selected else {
-                    theme::card(ui).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new("How to mark fields").strong());
-                        ui.add_space(4.0);
-                        for line in [
-                            "1. Pick a field type above the page.",
-                            "2. Drag on the page to draw a box, or click to drop one.",
-                            "3. Click a box to edit it here. Drag to move, corners to resize.",
-                            "Delete removes a box · arrows nudge · Ctrl+Z undoes.",
-                        ] {
-                            ui.label(RichText::new(line).color(p.muted));
-                        }
-                    });
-                    ui.add_space(8.0);
-                    theme::section_label(ui, "Fields on this script");
-                    let groups = crate::fields::group_slots(&script.slots);
-                    if groups.is_empty() {
-                        theme::muted(ui, "None yet.");
-                    }
-                    for group in &groups {
-                        ui.horizontal(|ui| {
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
-                            ui.painter().circle_filled(rect.center(), 4.5, theme::kind_color(&group.kind));
-                            let name = crate::fields::group_display_name(group, &groups);
-                            let suffix = if group.slots.len() > 1 { format!(" ×{}", group.slots.len()) } else { String::new() };
-                            ui.label(format!("{name}{suffix}"));
-                            if group.is_prefill() {
-                                theme::badge(ui, "fixed", p.muted);
-                            }
-                        });
-                    }
-                    return;
-                };
+    state.selected.retain(|id| script.slots.iter().any(|s| &s.id == id));
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match state.selected.len() {
+        0 => help_card(ui, &p, script),
+        1 => single_box(ui, state, script),
+        _ => many_boxes(ui, state, script),
+    });
+}
 
-                let before = script.slots[index].clone();
-                let mut slot = before.clone();
-                theme::card(ui).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Selected box").strong());
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("×").on_hover_text("Deselect (Esc)").clicked() {
-                                state.selected = None;
-                            }
-                        });
-                    });
-                    theme::section_label(ui, "Field");
-                    egui::ComboBox::from_id_salt("slot-kind").selected_text(kind_label(&slot.kind).to_string()).width(210.0).show_ui(ui, |ui| {
-                        for kind in TOOLBAR_KINDS.iter().chain([SlotKind::PartnerNumber].iter()) {
-                            ui.selectable_value(&mut slot.kind, kind.clone(), kind_label(kind));
-                        }
-                    });
-                    theme::section_label(ui, "Filled by");
-                    let mut person = slot_person(&slot);
-                    egui::ComboBox::from_id_salt("slot-person").selected_text(person_option_label(person)).width(210.0).show_ui(ui, |ui| {
-                        for option in Person::ALL {
-                            ui.selectable_value(&mut person, option, person_option_label(option));
-                        }
-                    });
-                    slot.driver_index = Some(person);
-
-                    theme::section_label(ui, "Column name");
-                    let mut label = custom_label(&slot).unwrap_or_default();
-                    ui.add(egui::TextEdit::singleline(&mut label).hint_text(slot_display_label(&ScriptSlot { label: None, ..slot.clone() })).desired_width(f32::INFINITY))
-                        .on_hover_text("Name this column to match your TMS export header (e.g. “Container #”). Then paste the export with its header row on Fill.");
-                    slot.label = if label.trim().is_empty() { None } else { Some(label.trim().to_string()) };
-
-                    theme::section_label(ui, "Fixed value");
-                    let mut fixed = slot.prefill.clone().unwrap_or_default();
-                    ui.add(egui::TextEdit::singleline(&mut fixed).hint_text("Stamped every time (optional)").desired_width(f32::INFINITY));
-                    slot.prefill = if fixed.trim().is_empty() { None } else { Some(fixed) };
-
-                    let peers = script.slots.iter().filter(|s| s.id != slot.id && crate::fields::slot_group_key(s) == crate::fields::slot_group_key(&slot)).count();
-                    let mut linked = slot.reference.is_none();
-                    if ui.checkbox(&mut linked, "Same value as other boxes of this field").on_hover_text("Type the value once; it goes in every linked box.").changed() {
-                        slot.reference = if linked { None } else { Some(new_id()) };
-                    }
-                    if linked && peers > 0 {
-                        theme::muted(ui, format!("Linked with {peers} other box{}", if peers == 1 { "" } else { "es" }));
-                    }
-
-                    theme::section_label(ui, "Position (pt)");
-                    egui::Grid::new("slot-geom").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
-                        ui.label("X");
-                        ui.add(egui::DragValue::new(&mut slot.x).speed(0.5).max_decimals(1).range(0.0..=5000.0));
-                        ui.label("Y");
-                        ui.add(egui::DragValue::new(&mut slot.y).speed(0.5).max_decimals(1).range(0.0..=5000.0));
-                        ui.end_row();
-                        ui.label("W");
-                        ui.add(egui::DragValue::new(&mut slot.width).speed(0.5).max_decimals(1).range(4.0..=5000.0));
-                        ui.label("H");
-                        ui.add(egui::DragValue::new(&mut slot.height).speed(0.5).max_decimals(1).range(4.0..=5000.0));
-                        ui.end_row();
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Duplicate").on_hover_text("Ctrl+D").clicked() {
-                            duplicate_selected(state, script);
-                        }
-                        if theme::danger(ui, "Delete").clicked() {
-                            state.snapshot();
-                            script.slots.retain(|s| s.id != slot.id);
-                            state.selected = None;
-                            state.touch();
-                        }
-                    });
-                });
-                if slot != before && script.slots.iter().any(|s| s.id == before.id) {
-                    if state.changed_at.is_none() {
-                        state.undo.push(script.slots.clone());
-                    }
-                    if let Some(target) = script.slots.iter_mut().find(|s| s.id == before.id) {
-                        *target = slot;
-                    }
-                    state.touch();
-                }
-            });
+fn help_card(ui: &mut Ui, p: &theme::Palette, script: &StoredScript) {
+    theme::card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("How to mark fields").strong());
+        ui.add_space(4.0);
+        for line in [
+            "1. Pick a field type above the page.",
+            "2. Drag on the page to draw a box, or click to drop one.",
+            "3. Click a box to edit it here. Drag to move, corners to resize.",
+        ] {
+            ui.label(RichText::new(line).color(p.muted));
         }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Shortcuts").strong());
+        egui::Grid::new("script-keys").num_columns(2).spacing([10.0, 2.0]).show(ui, |ui| {
+            for (keys, what) in [
+                ("Ctrl+C / X / V", "Copy, cut, paste boxes"),
+                ("Shift+click", "Select more boxes"),
+                ("Shift+drag", "Select an area"),
+                ("Ctrl+A", "Select all on page"),
+                ("Ctrl+D", "Duplicate"),
+                ("Arrows", "Nudge (Shift: 10 pt)"),
+                ("Delete", "Remove"),
+                ("Ctrl+Z / Y", "Undo / redo"),
+                ("Ctrl+wheel", "Zoom"),
+            ] {
+                ui.label(RichText::new(keys).small().strong());
+                ui.label(RichText::new(what).small().color(p.muted));
+                ui.end_row();
+            }
+        });
+    });
+    ui.add_space(8.0);
+    theme::section_label(ui, "Fields on this script");
+    let groups = crate::fields::group_slots(&script.slots);
+    if groups.is_empty() {
+        theme::muted(ui, "None yet.");
+    }
+    for group in &groups {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+            ui.painter().circle_filled(rect.center(), 4.5, theme::kind_color(&group.kind));
+            let name = crate::fields::group_display_name(group, &groups);
+            let suffix = if group.slots.len() > 1 { format!(" ×{}", group.slots.len()) } else { String::new() };
+            ui.label(format!("{name}{suffix}"));
+            if group.is_prefill() {
+                theme::badge(ui, "fixed", p.muted);
+            }
+        });
     }
 }
 
-fn duplicate_selected(state: &mut ScriptsState, script: &mut StoredScript) {
-    let Some(slot) = state.selected.as_ref().and_then(|id| script.slots.iter().find(|s| &s.id == id)).cloned() else {
+fn single_box(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) {
+    let Some(index) = script.slots.iter().position(|s| s.id == state.selected[0]) else { return };
+    let before = script.slots[index].clone();
+    let mut slot = before.clone();
+    theme::card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Selected box").strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("×").on_hover_text("Deselect (Esc)").clicked() {
+                    state.selected.clear();
+                }
+            });
+        });
+        theme::section_label(ui, "Field");
+        egui::ComboBox::from_id_salt("slot-kind").selected_text(kind_label(&slot.kind).to_string()).width(210.0).show_ui(
+            ui,
+            |ui| {
+                for kind in TOOLBAR_KINDS.iter().chain([SlotKind::PartnerNumber].iter()) {
+                    ui.selectable_value(&mut slot.kind, kind.clone(), kind_label(kind));
+                }
+            },
+        );
+        theme::section_label(ui, "Filled by");
+        let mut person = slot_person(&slot);
+        egui::ComboBox::from_id_salt("slot-person").selected_text(person_option_label(person)).width(210.0).show_ui(
+            ui,
+            |ui| {
+                for option in Person::ALL {
+                    ui.selectable_value(&mut person, option, person_option_label(option));
+                }
+            },
+        );
+        slot.driver_index = Some(person);
+
+        theme::section_label(ui, "Column name");
+        let mut label = custom_label(&slot).unwrap_or_default();
+        ui.add(
+            egui::TextEdit::singleline(&mut label)
+                .hint_text(slot_display_label(&ScriptSlot { label: None, ..slot.clone() }))
+                .desired_width(f32::INFINITY),
+        )
+        .on_hover_text(
+            "Name this column to match your TMS export header (e.g. “Container #”). Then paste the export with its header row on Fill.",
+        );
+        slot.label = if label.trim().is_empty() { None } else { Some(label.trim().to_string()) };
+
+        theme::section_label(ui, "Fixed value");
+        let mut fixed = slot.prefill.clone().unwrap_or_default();
+        ui.add(
+            egui::TextEdit::singleline(&mut fixed).hint_text("Stamped every time (optional)").desired_width(f32::INFINITY),
+        );
+        slot.prefill = if fixed.trim().is_empty() { None } else { Some(fixed) };
+
+        let peers = script
+            .slots
+            .iter()
+            .filter(|s| s.id != slot.id && crate::fields::slot_group_key(s) == crate::fields::slot_group_key(&slot))
+            .count();
+        let mut linked = slot.reference.is_none();
+        if ui
+            .checkbox(&mut linked, "Same value as other boxes of this field")
+            .on_hover_text("Type the value once; it goes in every linked box.")
+            .changed()
+        {
+            slot.reference = if linked { None } else { Some(new_id()) };
+        }
+        if linked && peers > 0 {
+            theme::muted(ui, format!("Linked with {peers} other box{}", if peers == 1 { "" } else { "es" }));
+        }
+
+        theme::section_label(ui, "Position (pt)");
+        egui::Grid::new("slot-geom").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
+            ui.label("X");
+            ui.add(egui::DragValue::new(&mut slot.x).speed(0.5).max_decimals(1).range(0.0..=5000.0));
+            ui.label("Y");
+            ui.add(egui::DragValue::new(&mut slot.y).speed(0.5).max_decimals(1).range(0.0..=5000.0));
+            ui.end_row();
+            ui.label("W");
+            ui.add(egui::DragValue::new(&mut slot.width).speed(0.5).max_decimals(1).range(4.0..=5000.0));
+            ui.label("H");
+            ui.add(egui::DragValue::new(&mut slot.height).speed(0.5).max_decimals(1).range(4.0..=5000.0));
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Copy").on_hover_text("Ctrl+C").clicked() {
+                copy_selected(ui.ctx(), state, script);
+            }
+            if ui.button("Duplicate").on_hover_text("Ctrl+D").clicked() {
+                duplicate_selected(state, script);
+            }
+            if theme::danger(ui, "Delete").on_hover_text("Delete").clicked() {
+                delete_selected(state, script);
+            }
+        });
+    });
+    if slot != before && script.slots.iter().any(|s| s.id == before.id) {
+        if state.changed_at.is_none() {
+            state.push_undo(script.slots.clone());
+        }
+        if let Some(target) = script.slots.iter_mut().find(|s| s.id == before.id) {
+            *target = slot;
+        }
+        state.touch();
+    }
+}
+
+enum GroupChange {
+    Kind(SlotKind),
+    Person(Person),
+}
+
+fn many_boxes(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) {
+    let p = theme::palette(ui);
+    let ids = state.selected.clone();
+    let chosen: Vec<ScriptSlot> = script.slots.iter().filter(|s| ids.contains(&s.id)).cloned().collect();
+    let mut change = None;
+    let mut align = None;
+    theme::card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{} boxes selected", chosen.len())).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("×").on_hover_text("Deselect (Esc)").clicked() {
+                    state.selected.clear();
+                }
+            });
+        });
+
+        theme::section_label(ui, "Field");
+        let same_kind = chosen.windows(2).all(|w| w[0].kind == w[1].kind);
+        let kind_text = if same_kind { kind_label(&chosen[0].kind).to_string() } else { "Mixed".into() };
+        egui::ComboBox::from_id_salt("many-kind").selected_text(kind_text).width(210.0).show_ui(ui, |ui| {
+            for kind in TOOLBAR_KINDS.iter().chain([SlotKind::PartnerNumber].iter()) {
+                if ui.selectable_label(same_kind && chosen[0].kind == *kind, kind_label(kind)).clicked() {
+                    change = Some(GroupChange::Kind(kind.clone()));
+                }
+            }
+        });
+        theme::section_label(ui, "Filled by");
+        let persons: Vec<Person> = chosen.iter().map(slot_person).collect();
+        let same_person = persons.windows(2).all(|w| w[0] == w[1]);
+        let person_text = if same_person { person_option_label(persons[0]).to_string() } else { "Mixed".into() };
+        egui::ComboBox::from_id_salt("many-person").selected_text(person_text).width(210.0).show_ui(ui, |ui| {
+            for option in Person::ALL {
+                if ui.selectable_label(same_person && persons[0] == option, person_option_label(option)).clicked() {
+                    change = Some(GroupChange::Person(option));
+                }
+            }
+        });
+
+        theme::section_label(ui, "Line up with the first selected box");
+        ui.horizontal_wrapped(|ui| {
+            for (label, hint, op) in [
+                ("⇤ Left", "Same left edge", AlignOp::Left),
+                ("⇥ Right", "Same right edge", AlignOp::Right),
+                ("⤒ Top", "Same top edge", AlignOp::Top),
+                ("⤓ Bottom", "Same bottom edge", AlignOp::Bottom),
+                ("↔ Width", "Same width", AlignOp::SameWidth),
+                ("↕ Height", "Same height", AlignOp::SameHeight),
+            ] {
+                if ui.button(label).on_hover_text(hint).clicked() {
+                    align = Some(op);
+                }
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Copy").on_hover_text("Ctrl+C").clicked() {
+                copy_selected(ui.ctx(), state, script);
+            }
+            if ui.button("Duplicate").on_hover_text("Ctrl+D").clicked() {
+                duplicate_selected(state, script);
+            }
+            if theme::danger(ui, format!("Delete {}", chosen.len())).on_hover_text("Delete").clicked() {
+                delete_selected(state, script);
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new("Drag any selected box to move them together.").small().color(p.muted));
+    });
+    if let Some(change) = change {
+        state.snapshot_slots(script);
+        for slot in script.slots.iter_mut().filter(|s| ids.contains(&s.id)) {
+            match &change {
+                GroupChange::Kind(kind) => slot.kind = kind.clone(),
+                GroupChange::Person(person) => slot.driver_index = Some(*person),
+            }
+        }
+        state.touch();
+    }
+    if let Some(op) = align {
+        state.snapshot_slots(script);
+        crate::slots::align(&mut script.slots, &ids, op);
+        state.touch();
+    }
+}
+
+fn copy_selected(ctx: &egui::Context, state: &mut ScriptsState, script: &StoredScript) -> usize {
+    let chosen: Vec<ScriptSlot> = script.slots.iter().filter(|s| state.is_selected(&s.id)).cloned().collect();
+    if chosen.is_empty() {
+        return 0;
+    }
+    ctx.copy_text(crate::slots::to_clipboard(&chosen));
+    state.paste_count = 0;
+    let count = chosen.len();
+    state.clipboard = chosen;
+    count
+}
+
+/// Pastes boxes onto the current page: at `at` (page points) when given,
+/// otherwise in place. When the originals are still on this page, each paste
+/// lands a step further down-right so copies don't hide each other.
+fn paste_slots(state: &mut ScriptsState, script: &mut StoredScript, slots: Vec<ScriptSlot>, at: Option<(f64, f64)>) {
+    if slots.is_empty() {
         return;
+    }
+    let page = state.page as u32 + 1;
+    let originals_here = slots.iter().any(|c| script.slots.iter().any(|s| s.id == c.id && s.page == page));
+    let placement = match at {
+        Some((x, y)) => Placement::At(x, y),
+        None if originals_here => {
+            state.paste_count += 1;
+            Placement::Offset(PASTE_STEP * state.paste_count as f64)
+        }
+        None => Placement::Offset(0.0),
     };
-    state.snapshot();
-    let mut copy = slot;
-    copy.id = new_id();
-    copy.y += copy.height + 6.0;
-    state.selected = Some(copy.id.clone());
-    script.slots.push(copy);
+    let copies = crate::slots::pasted(&slots, page, placement, state.page_size);
+    state.snapshot_slots(script);
+    state.selected = copies.iter().map(|s| s.id.clone()).collect();
+    script.slots.extend(copies);
+    state.touch();
+}
+
+fn duplicate_selected(state: &mut ScriptsState, script: &mut StoredScript) {
+    let chosen: Vec<ScriptSlot> = script.slots.iter().filter(|s| state.is_selected(&s.id)).cloned().collect();
+    let Some((left, _, _, bottom)) = crate::slots::bounds(&chosen) else { return };
+    // Directly below the originals, like the single-box duplicate always did.
+    let page = chosen[0].page;
+    let copies = crate::slots::pasted(&chosen, page, Placement::At(left, bottom + 6.0), state.page_size);
+    state.snapshot_slots(script);
+    state.selected = copies.iter().map(|s| s.id.clone()).collect();
+    script.slots.extend(copies);
+    state.touch();
+}
+
+fn delete_selected(state: &mut ScriptsState, script: &mut StoredScript) {
+    if state.selected.is_empty() {
+        return;
+    }
+    state.snapshot_slots(script);
+    let ids = std::mem::take(&mut state.selected);
+    script.slots.retain(|s| !ids.contains(&s.id));
     state.touch();
 }
 
@@ -634,29 +863,48 @@ fn editor(
     };
     state.page = state.page.min(sizes.len().saturating_sub(1));
     ui.horizontal(|ui| {
-        if ui.add_enabled(state.page > 0, egui::Button::new("◀")).clicked() {
-            state.page -= 1;
+        let mut page = state.page;
+        if ui.add_enabled(page > 0, egui::Button::new("◀")).clicked() {
+            page -= 1;
         }
-        ui.label(format!("Page {} of {}", state.page + 1, sizes.len()));
-        if ui.add_enabled(state.page + 1 < sizes.len(), egui::Button::new("▶")).clicked() {
-            state.page += 1;
+        ui.label(format!("Page {} of {}", page + 1, sizes.len()));
+        if ui.add_enabled(page + 1 < sizes.len(), egui::Button::new("▶")).clicked() {
+            page += 1;
+        }
+        if page != state.page {
+            state.page = page;
+            state.selected.clear();
         }
         ui.separator();
-        if ui.button("−").clicked() {
+        if ui.button("−").on_hover_text("Zoom out (Ctrl+wheel)").clicked() {
             state.zoom = (state.zoom - 0.15).max(0.4);
         }
         ui.label(format!("{:.0}%", state.zoom * 100.0));
-        if ui.button("+").clicked() {
+        if ui.button("+").on_hover_text("Zoom in (Ctrl+wheel)").clicked() {
             state.zoom = (state.zoom + 0.15).min(3.0);
         }
         if ui.button("Fit").clicked() {
             state.zoom = 1.0;
         }
+        ui.separator();
+        if ui.add_enabled(!state.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+            undo(state, script);
+        }
+        if ui.add_enabled(!state.redo.is_empty(), egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
+            redo(state, script);
+        }
         let on_page = script.slots.iter().filter(|s| s.page as usize == state.page + 1).count();
-        theme::muted(ui, format!("{on_page} box{} on this page", if on_page == 1 { "" } else { "es" }));
+        let text = match state.selected.len() {
+            0 => format!("{on_page} box{} on this page", if on_page == 1 { "" } else { "es" }),
+            n => format!("{n} of {on_page} selected"),
+        };
+        theme::muted(ui, text);
     });
 
     let (page_w, page_h) = sizes[state.page];
+    state.page_size = (page_w as f64, page_h as f64);
+    let modifiers = ui.input(|i| i.modifiers);
+    let extend = modifiers.shift || modifiers.command;
     // Measure before the scroll area: inside a horizontal scroll area the
     // available width follows last frame's content and would drift.
     let fit = (ui.available_width() - 16.0).max(200.0);
@@ -699,15 +947,24 @@ fn editor(
                     egui::vec2(slot.width as f32 * scale, slot.height as f32 * scale),
                 )
             };
-            let to_page = |pos: Pos2| ((pos.x - rect.min.x) / scale, (pos.y - rect.min.y) / scale);
+            let to_page = |pos: Pos2| (((pos.x - rect.min.x) / scale) as f64, ((pos.y - rect.min.y) / scale) as f64);
             let page_number = (state.page + 1) as u32;
+
+            // Ctrl+mouse wheel zooms the page.
+            if response.hovered() {
+                let zoom = ui.input(|i| i.zoom_delta());
+                if zoom != 1.0 {
+                    state.zoom = (state.zoom * zoom).clamp(0.4, 3.0);
+                }
+            }
 
             // Draw boxes.
             let groups = crate::fields::group_slots(&script.slots);
+            let single = state.selected.len() == 1;
             for slot in script.slots.iter().filter(|s| s.page == page_number) {
                 let screen = to_screen(slot);
                 let color = theme::kind_color(&slot.kind);
-                let selected = state.selected.as_deref() == Some(&slot.id);
+                let selected = state.is_selected(&slot.id);
                 painter.rect_filled(screen, 3, color.gamma_multiply(if selected { 0.28 } else { 0.16 }));
                 painter.rect_stroke(
                     screen,
@@ -715,6 +972,9 @@ fn editor(
                     Stroke::new(if selected { 2.0 } else { 1.2 }, color),
                     StrokeKind::Inside,
                 );
+                if selected && !single {
+                    painter.rect_stroke(screen.expand(2.5), 4, Stroke::new(1.0, theme::BRAND), StrokeKind::Outside);
+                }
                 let label =
                     slot.prefill.as_deref().filter(|v| !v.trim().is_empty()).map(|v| format!("“{v}”")).unwrap_or_else(
                         || {
@@ -728,7 +988,7 @@ fn editor(
                 let galley = painter.layout_no_wrap(label, font, color);
                 let text_pos = screen.left_center() + egui::vec2(4.0, -galley.size().y / 2.0);
                 painter.with_clip_rect(screen.intersect(rect)).galley(text_pos, galley, color);
-                if selected {
+                if selected && single {
                     for (_, handle) in handle_rects(screen) {
                         painter.rect_filled(handle, 2, Color32::WHITE);
                         painter.rect_stroke(handle, 2, Stroke::new(1.5, color), StrokeKind::Inside);
@@ -744,14 +1004,19 @@ fn editor(
                     .find(|s| s.page == page_number && to_screen(s).expand(2.0).contains(pos))
                     .map(|s| s.id.clone())
             };
+            let single_slot = if single {
+                script.slots.iter().find(|s| s.id == state.selected[0] && s.page == page_number).cloned()
+            } else {
+                None
+            };
             if let Some(pos) = response.hover_pos() {
-                let on_handle = state
-                    .selected
+                let on_handle = single_slot
                     .as_ref()
-                    .and_then(|id| script.slots.iter().find(|s| &s.id == id && s.page == page_number))
                     .is_some_and(|s| handle_rects(to_screen(s)).iter().any(|(_, r)| r.contains(pos)));
                 let icon = if on_handle {
                     egui::CursorIcon::ResizeNwSe
+                } else if matches!(state.drag, Some(Drag::Move { .. })) {
+                    egui::CursorIcon::Grabbing
                 } else if hit(&script.slots, pos).is_some() {
                     egui::CursorIcon::Grab
                 } else {
@@ -760,34 +1025,47 @@ fn editor(
                 ui.ctx().set_cursor_icon(icon);
             }
 
+            let mut added_on_press = None;
             if response.drag_started() {
                 // Where the button went down, not where the pointer is once the drag registers.
                 if let Some(pos) = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos()) {
-                    let selected_slot = state
-                        .selected
-                        .as_ref()
-                        .and_then(|id| script.slots.iter().find(|s| &s.id == id && s.page == page_number))
-                        .cloned();
-                    let handle = selected_slot.as_ref().and_then(|s| {
+                    let handle = single_slot.as_ref().and_then(|s| {
                         handle_rects(to_screen(s))
                             .into_iter()
                             .find(|(_, r)| r.contains(pos))
                             .map(|(h, _)| (s.id.clone(), opposite(to_screen(s), h)))
                     });
-                    state.snapshot();
                     state.drag = Some(if let Some((id, anchor)) = handle {
+                        state.snapshot_slots(script);
                         Drag::Resize { id, anchor }
                     } else if let Some(id) = hit(&script.slots, pos) {
-                        let slot = script.slots.iter().find(|s| s.id == id).expect("hit slot exists");
-                        state.selected = Some(id.clone());
-                        Drag::Move { grab: pos - to_screen(slot).min, id }
+                        if !state.is_selected(&id) {
+                            if extend {
+                                state.selected.push(id.clone());
+                                added_on_press = Some(id);
+                            } else {
+                                state.select_only(id);
+                            }
+                        }
+                        state.snapshot_slots(script);
+                        let origin = script
+                            .slots
+                            .iter()
+                            .filter(|s| state.is_selected(&s.id) && s.page == page_number)
+                            .cloned()
+                            .collect();
+                        Drag::Move { start: pos, origin }
+                    } else if modifiers.shift {
+                        Drag::Marquee { start: pos, base: state.selected.clone() }
                     } else {
-                        state.selected = None;
+                        state.selected.clear();
+                        state.snapshot_slots(script);
                         Drag::Create { start: pos }
                     });
                 }
             }
 
+            let mut marquee_selection = None;
             if let (Some(drag), Some(pos)) = (&state.drag, response.interact_pointer_pos()) {
                 let pos = pos.clamp(rect.min, rect.max);
                 match drag {
@@ -797,51 +1075,81 @@ fn editor(
                         painter.rect_filled(preview, 3, color.gamma_multiply(0.2));
                         painter.rect_stroke(preview, 3, Stroke::new(1.5, color), StrokeKind::Inside);
                     }
-                    Drag::Move { id, grab } => {
-                        let (x, y) = to_page(pos - *grab);
-                        if let Some(slot) = script.slots.iter_mut().find(|s| &s.id == id) {
-                            slot.x = (x as f64).clamp(0.0, (page_w as f64 - slot.width).max(0.0));
-                            slot.y = (y as f64).clamp(0.0, (page_h as f64 - slot.height).max(0.0));
+                    Drag::Move { start, origin } => {
+                        let delta = (pos - *start) / scale;
+                        let ids: Vec<String> = origin.iter().map(|s| s.id.clone()).collect();
+                        for before in origin {
+                            if let Some(slot) = script.slots.iter_mut().find(|s| s.id == before.id) {
+                                slot.x = before.x;
+                                slot.y = before.y;
+                            }
                         }
+                        crate::slots::move_group(
+                            &mut script.slots,
+                            &ids,
+                            delta.x as f64,
+                            delta.y as f64,
+                            state.page_size,
+                        );
                     }
                     Drag::Resize { id, anchor, .. } => {
                         let r = Rect::from_two_pos(*anchor, pos);
                         let (x, y) = to_page(r.min);
                         if let Some(slot) = script.slots.iter_mut().find(|s| &s.id == id) {
-                            slot.x = x as f64;
-                            slot.y = y as f64;
+                            slot.x = x;
+                            slot.y = y;
                             slot.width = ((r.width() / scale) as f64).max(6.0);
                             slot.height = ((r.height() / scale) as f64).max(6.0);
                         }
                     }
+                    Drag::Marquee { start, base } => {
+                        let area = Rect::from_two_pos(*start, pos);
+                        painter.rect_filled(area, 2, theme::BRAND.gamma_multiply(0.08));
+                        painter.rect_stroke(area, 2, Stroke::new(1.0, theme::BRAND), StrokeKind::Inside);
+                        let mut ids = base.clone();
+                        for id in
+                            crate::slots::in_area(&script.slots, page_number, to_page(area.min), to_page(area.max))
+                        {
+                            if !ids.contains(&id) {
+                                ids.push(id);
+                            }
+                        }
+                        marquee_selection = Some(ids);
+                    }
                 }
+            }
+            if let Some(ids) = marquee_selection {
+                state.selected = ids;
             }
 
             if response.drag_stopped() {
-                if let Some(Drag::Create { start }) = state.drag.take() {
-                    let end = response.interact_pointer_pos().unwrap_or(start).clamp(rect.min, rect.max);
-                    let r = Rect::from_two_pos(start, end);
-                    if r.width() > 6.0 && r.height() > 6.0 {
-                        let (x, y) = to_page(r.min);
-                        add_slot(
-                            state,
-                            script,
-                            page_number,
-                            x as f64,
-                            y as f64,
-                            (r.width() / scale) as f64,
-                            (r.height() / scale) as f64,
-                        );
-                    } else {
-                        state.undo.pop();
+                match state.drag.take() {
+                    Some(Drag::Create { start }) => {
+                        let end = response.interact_pointer_pos().unwrap_or(start).clamp(rect.min, rect.max);
+                        let r = Rect::from_two_pos(start, end);
+                        if r.width() > 6.0 && r.height() > 6.0 {
+                            let (x, y) = to_page(r.min);
+                            add_slot(
+                                state,
+                                script,
+                                page_number,
+                                x,
+                                y,
+                                (r.width() / scale) as f64,
+                                (r.height() / scale) as f64,
+                            );
+                        } else {
+                            state.undo.pop();
+                        }
                     }
-                } else {
-                    state.drag = None;
-                    // A click without movement also starts/stops a drag: only save real changes.
-                    if state.undo.last().is_some_and(|before| *before == script.slots) {
-                        state.undo.pop();
-                    } else {
-                        state.touch();
+                    Some(Drag::Marquee { .. }) | None => {}
+                    Some(Drag::Move { .. } | Drag::Resize { .. }) => {
+                        // A click without movement also starts/stops a drag: only save real changes.
+                        if state.undo.last().is_some_and(|before| *before == script.slots) {
+                            state.undo.pop();
+                        } else {
+                            state.touch();
+                        }
                     }
                 }
             }
@@ -850,27 +1158,38 @@ fn editor(
                 && let Some(pos) = response.interact_pointer_pos()
             {
                 match hit(&script.slots, pos) {
-                    Some(id) => state.selected = Some(id),
-                    None if state.selected.is_some() => state.selected = None,
+                    Some(id) if extend => {
+                        // Shift/Ctrl+click toggles (unless the press just added it).
+                        if added_on_press.as_ref() != Some(&id) {
+                            state.toggle(id);
+                        }
+                    }
+                    Some(id) => state.select_only(id),
+                    None if extend => {}
+                    None if !state.selected.is_empty() => state.selected.clear(),
                     None => {
                         let (w, h) = default_box(&state.tool);
                         let (x, y) = to_page(pos);
-                        state.snapshot();
-                        add_slot(
-                            state,
-                            script,
-                            page_number,
-                            (x as f64 - w / 2.0).max(0.0),
-                            (y as f64 - h / 2.0).max(0.0),
-                            w,
-                            h,
-                        );
+                        state.snapshot_slots(script);
+                        add_slot(state, script, page_number, (x - w / 2.0).max(0.0), (y - h / 2.0).max(0.0), w, h);
                     }
                 }
             }
+
+            if response.secondary_clicked()
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                state.menu_at = Some(to_page(pos));
+                if let Some(id) = hit(&script.slots, pos)
+                    && !state.is_selected(&id)
+                {
+                    state.select_only(id);
+                }
+            }
+            response.context_menu(|ui| page_menu(ui, state, script));
         });
 
-    keyboard(ui, state, script);
+    keyboard(ui, state, script, toasts);
 
     if state.confirm_delete {
         let modal = egui::Modal::new(egui::Id::unique("delete-script")).show(ui.ctx(), |ui| {
@@ -916,63 +1235,155 @@ fn add_slot(state: &mut ScriptsState, script: &mut StoredScript, page: u32, x: f
             slot.prefill = peer.prefill.clone();
         }
     }
-    state.selected = Some(slot.id.clone());
+    state.select_only(slot.id.clone());
     script.slots.push(slot);
     state.touch();
 }
 
-fn keyboard(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) {
-    if ui.ctx().memory(|m| m.focused().is_some()) {
+fn undo(state: &mut ScriptsState, script: &mut StoredScript) {
+    if let Some(previous) = state.undo.pop() {
+        state.redo.push(std::mem::replace(&mut script.slots, previous));
+        state.selected.retain(|id| script.slots.iter().any(|s| &s.id == id));
+        state.touch();
+    }
+}
+
+fn redo(state: &mut ScriptsState, script: &mut StoredScript) {
+    if let Some(next) = state.redo.pop() {
+        state.undo.push(std::mem::replace(&mut script.slots, next));
+        state.selected.retain(|id| script.slots.iter().any(|s| &s.id == id));
+        state.touch();
+    }
+}
+
+fn plural_boxes(n: usize) -> String {
+    format!("{n} box{}", if n == 1 { "" } else { "es" })
+}
+
+/// Boxes on the clipboard: the system clipboard first (works across scripts
+/// and windows), then the copy kept in the app.
+fn clipboard_slots(state: &ScriptsState) -> Vec<ScriptSlot> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .ok()
+        .and_then(|text| crate::slots::from_clipboard(&text))
+        .unwrap_or_else(|| state.clipboard.clone())
+}
+
+fn page_menu(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript) {
+    ui.set_min_width(200.0);
+    let n = state.selected.len();
+    if n > 0 {
+        if ui.button(format!("Copy {}   Ctrl+C", plural_boxes(n))).clicked() {
+            copy_selected(ui.ctx(), state, script);
+            ui.close();
+        }
+        if ui.button("Cut   Ctrl+X").clicked() {
+            copy_selected(ui.ctx(), state, script);
+            delete_selected(state, script);
+            ui.close();
+        }
+        if ui.button("Duplicate   Ctrl+D").clicked() {
+            duplicate_selected(state, script);
+            ui.close();
+        }
+        if ui.button("Bring to front").on_hover_text("Drawn on top and clicked first").clicked() {
+            state.snapshot_slots(script);
+            let (mut chosen, rest): (Vec<_>, Vec<_>) =
+                script.slots.drain(..).partition(|s| state.selected.contains(&s.id));
+            script.slots = rest;
+            script.slots.append(&mut chosen);
+            state.touch();
+            ui.close();
+        }
+        if ui.button(RichText::new(format!("Delete {}", plural_boxes(n))).color(theme::DANGER)).clicked() {
+            delete_selected(state, script);
+            ui.close();
+        }
+        ui.separator();
+    }
+    let clip = clipboard_slots(state);
+    let label =
+        if clip.is_empty() { "Paste here".to_string() } else { format!("Paste {} here", plural_boxes(clip.len())) };
+    if ui.add_enabled(!clip.is_empty(), egui::Button::new(label)).clicked() {
+        paste_slots(state, script, clip, state.menu_at);
+        ui.close();
+    }
+    if ui.button("Select all on this page   Ctrl+A").clicked() {
+        select_page(state, script);
+        ui.close();
+    }
+}
+
+fn select_page(state: &mut ScriptsState, script: &StoredScript) {
+    let page = state.page as u32 + 1;
+    state.selected = script.slots.iter().filter(|s| s.page == page).map(|s| s.id.clone()).collect();
+}
+
+fn keyboard(ui: &mut Ui, state: &mut ScriptsState, script: &mut StoredScript, toasts: &mut Toasts) {
+    // Text fields (rename, inspector) handle their own keys and clipboard.
+    if ui.ctx().memory(|m| m.focused().is_some()) || state.drag.is_some() {
         return;
     }
-    let (delete, escape, undo, dup, dx, dy) = ui.input(|i| {
-        let step = if i.modifiers.shift { 10.0 } else { 1.0 };
-        let mut dx = 0.0;
-        let mut dy = 0.0;
-        if i.key_pressed(Key::ArrowLeft) {
-            dx -= step;
+    let events = ui.input(|i| i.events.clone());
+    let pasted_event = events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
+    for event in &events {
+        match event {
+            egui::Event::Copy => {
+                let n = copy_selected(ui.ctx(), state, script);
+                if n > 0 {
+                    toasts.info(format!("Copied {}. Ctrl+V pastes on any page or script.", plural_boxes(n)));
+                }
+            }
+            egui::Event::Cut => {
+                let n = copy_selected(ui.ctx(), state, script);
+                delete_selected(state, script);
+                if n > 0 {
+                    toasts.info(format!("Cut {}. Ctrl+V pastes them back.", plural_boxes(n)));
+                }
+            }
+            egui::Event::Paste(text) => match crate::slots::from_clipboard(text) {
+                Some(slots) => paste_slots(state, script, slots, None),
+                None if !state.clipboard.is_empty() => {
+                    toasts.info("The clipboard holds text, not boxes. Copy boxes with Ctrl+C first.")
+                }
+                None => {}
+            },
+            egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                let cmd = modifiers.command;
+                let step = if modifiers.shift { 10.0 } else { 1.0 };
+                let nudge = match key {
+                    Key::ArrowLeft => Some((-step, 0.0)),
+                    Key::ArrowRight => Some((step, 0.0)),
+                    Key::ArrowUp => Some((0.0, -step)),
+                    Key::ArrowDown => Some((0.0, step)),
+                    _ => None,
+                };
+                if let Some((dx, dy)) = nudge {
+                    if !state.selected.is_empty() {
+                        state.snapshot_slots(script);
+                        crate::slots::move_group(&mut script.slots, &state.selected, dx, dy, state.page_size);
+                        state.touch();
+                    }
+                    continue;
+                }
+                match key {
+                    Key::Delete | Key::Backspace => delete_selected(state, script),
+                    Key::Escape => state.selected.clear(),
+                    Key::Z if cmd && modifiers.shift => redo(state, script),
+                    Key::Z if cmd => undo(state, script),
+                    Key::Y if cmd => redo(state, script),
+                    Key::D if cmd => duplicate_selected(state, script),
+                    Key::A if cmd => select_page(state, script),
+                    // No system clipboard: paste the boxes kept in the app.
+                    Key::V if cmd && !pasted_event && !state.clipboard.is_empty() => {
+                        let slots = state.clipboard.clone();
+                        paste_slots(state, script, slots, None);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
         }
-        if i.key_pressed(Key::ArrowRight) {
-            dx += step;
-        }
-        if i.key_pressed(Key::ArrowUp) {
-            dy -= step;
-        }
-        if i.key_pressed(Key::ArrowDown) {
-            dy += step;
-        }
-        (
-            i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
-            i.key_pressed(Key::Escape),
-            i.modifiers.command && i.key_pressed(Key::Z),
-            i.modifiers.command && i.key_pressed(Key::D),
-            dx,
-            dy,
-        )
-    });
-    if undo && let Some(slots) = state.undo.pop() {
-        script.slots = slots;
-        state.selected = None;
-        state.touch();
-    }
-    if escape {
-        state.selected = None;
-    }
-    if dup {
-        duplicate_selected(state, script);
-    }
-    let Some(id) = state.selected.clone() else { return };
-    if delete {
-        state.snapshot();
-        script.slots.retain(|s| s.id != id);
-        state.selected = None;
-        state.touch();
-    } else if dx != 0.0 || dy != 0.0 {
-        state.snapshot();
-        if let Some(slot) = script.slots.iter_mut().find(|s| s.id == id) {
-            slot.x = (slot.x + dx).max(0.0);
-            slot.y = (slot.y + dy).max(0.0);
-        }
-        state.touch();
     }
 }

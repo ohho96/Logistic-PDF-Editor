@@ -34,6 +34,7 @@ The app checks GitHub Releases when it starts (turn this off in **Settings**). W
 - Runs offline in any OS; no Chrome/Edge folder permission prompts. The folder is remembered.
 - **Column name** on each box (Scripts → select a box), so Fill columns can match your TMS export headers exactly.
 - **Import CSV/Excel** straight into Fill; columns are matched by header name.
+- Scripts editor: Ctrl+C / Ctrl+X / Ctrl+V copy boxes (also into another page or another script, same position), Shift+click or Shift+drag to select several, Ctrl+A for the whole page, drag to move them together, align and match sizes, change the field or driver for all at once, right-click for Paste here / Bring to front, Ctrl+Z / Ctrl+Y, Ctrl+wheel zoom.
 - The Fill sheet works like a spreadsheet: click and drag (or Shift+arrows) to select, type to edit, Enter/Tab to move, Ctrl+C/X/V with Excel and Google Sheets, Delete to clear, Ctrl+Z/Ctrl+Y, Ctrl+D fill down, drag the corner square to fill (hold Ctrl to count up: dates +1 day, `LOAD-9` → `LOAD-10`), drag header edges to resize, right-click to sort, insert, duplicate, delete or generate rows. Driver details looked up from Driver # show in grey.
 - Live preview of the selected row; one-click **Generate all**, optionally merged into one PDF.
 - Rows that only have a Driver # get the driver's name, phone, truck, signature and initials filled in automatically.
@@ -49,7 +50,7 @@ cd desktop
 mkdir -p pdfium-lib && cp /path/to/libpdfium.* pdfium-lib/   # or pdfium.dll
 
 PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo run --release
-PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo test --lib       # 50 tests
+PDFIUM_DYNAMIC_LIB_PATH=$PWD/pdfium-lib cargo test --lib       # 54 tests
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
@@ -64,6 +65,7 @@ Installers for your own OS: `cargo install cargo-packager --locked`, then `cargo
 | `src/model.rs` | On-disk formats (`Driver.ohho96`, `doc.ohho96`, `scripts/*.ohho96`); keeps unknown fields |
 | `src/fields.rs` | Field labels, grouping of linked boxes, default values, output file names |
 | `src/fill.rs` | Fill columns, paste/CSV parsing, header matching, Driver # lookup, sheet edits (set cells, fill down, sort, insert/delete rows) |
+| `src/slots.rs` | Scripts editor logic: box clipboard format, paste placement, group move, align, area select |
 | `src/grid.rs` | Spreadsheet logic: selection ranges, Ctrl+arrow jumps, fill handle and series, copy as TSV, sort order |
 | `src/ui/sheet.rs` | The painted spreadsheet grid on the Fill page (keyboard, mouse, editor, menus, undo) |
 | `src/drivers.rs` | Driver import (header aliases), merge, shared driver files, CSV export |
